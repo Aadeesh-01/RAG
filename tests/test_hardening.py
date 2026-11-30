@@ -123,8 +123,9 @@ def test_demos_come_from_their_own_directory(tmp_path):
                      embedder=HashEncoder())
     client = TestClient(app)
     assert [d["id"] for d in client.get("/api/demos").json()] == ["sample"]
-    assert client.get("/api/ready").json() == {"ready": True, "checks": {"database": "ok", "demos": "ok"},
-                                               "demos": ["sample"]}
+    assert client.get("/api/ready").json() == {"ready": True,
+                                               "checks": {"model": "ok", "database": "ok", "demos": "ok"},
+                                               "demos": ["sample"], "model": "ready"}
     assert not (data / "demos").exists() and (data / "coderag.db").exists()
 
 
