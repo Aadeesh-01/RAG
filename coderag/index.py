@@ -1,11 +1,13 @@
 """Dense vector index: sentence-transformers embeddings in a flat FAISS index."""
 
+import logging
 import os
 import threading
 
 import numpy as np
 
 INDEX_FILE = "faiss.index"
+log = logging.getLogger(__name__)
 
 
 def _load_model(model_name):
@@ -14,19 +16,65 @@ def _load_model(model_name):
     return SentenceTransformer(model_name)
 
 
+class ModelUnavailable(RuntimeError):
+    """The embedding model failed to load, or is still loading after the wait."""
+
+
 class SharedEncoder:
     """
     One embedding model shared by several indexes and threads. Hugging Face
     fast tokenizers fail when two threads use them at once ("Already
     borrowed"), so encode() runs under a lock; long jobs encode in batches so
     queries can slip in between.
+
+    SharedEncoder.loading(name) returns at once and loads the model on a
+    background thread, so a server can answer (pages, graphs) while torch
+    imports; encode() waits for the model, up to `wait` seconds.
     """
 
-    def __init__(self, model):
+    def __init__(self, model=None, wait=120):
         self.model = model
         self.lock = threading.Lock()
+        self.wait = wait
+        self.error = None
+        self._loaded = threading.Event()
+        if model is not None:
+            self._loaded.set()
+
+    @classmethod
+    def loading(cls, model_name, load=None, wait=120):
+        """Start loading `model_name` on a daemon thread; load(name) -> model (default: _load_model)."""
+        encoder = cls(wait=wait)
+
+        def run():
+            try:
+                encoder.model = (load or _load_model)(model_name)
+                log.info("embedding model %s loaded", model_name)
+            except Exception as e:                  # noqa: BLE001  reported by status and encode()
+                encoder.error = e
+                log.exception("embedding model %s failed to load", model_name)
+            finally:
+                encoder._loaded.set()
+
+        threading.Thread(target=run, name="embedding-model-load", daemon=True).start()
+        return encoder
+
+    @property
+    def status(self):
+        """'loading', 'ready' or 'failed'."""
+        if not self._loaded.is_set():
+            return "loading"
+        return "ready" if self.model is not None else "failed"
+
+    def wait_ready(self, timeout=None):
+        """Block until the model is loaded; ModelUnavailable if it failed or `timeout` (default: wait) passed."""
+        if not self._loaded.wait(self.wait if timeout is None else timeout):
+            raise ModelUnavailable("The search model is still loading. Try again in a few seconds.")
+        if self.model is None:
+            raise ModelUnavailable("The search model failed to load.")
 
     def encode(self, texts, **kwargs):
+        self.wait_ready()
         with self.lock:
             return self.model.encode(texts, **kwargs)
 

@@ -65,6 +65,7 @@ from starlette.datastructures import MutableHeaders
 
 from ..config import get_config
 from ..gitfetch import FetchError
+from ..index import ModelUnavailable, SharedEncoder
 from ..llm import DEFAULT_REMOTE_MODELS, FallbackChain, LLMUnavailable, RemoteLLM
 from ..visualize import graph_data
 from ..db import Database, default_url, safe_url
@@ -218,9 +219,11 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
     settings = settings or Settings.from_env()
     for warning in settings.validate():             # ConfigError: unsafe settings stop the start here
         log.warning("%s", warning)
-    if embedder is None:
-        from ..index import SharedEncoder, _load_model
-        embedder = SharedEncoder(_load_model(get_config().embed_model))
+    if embedder is None:                 # loads in the background: pages and graphs don't need the model
+        embedder = SharedEncoder.loading(get_config().embed_model)
+
+    def model_status():
+        return getattr(embedder, "status", "ready")           # an injected encoder is ready
     if demos is None:
         demos = load_demos(settings.demos_path, embedder=embedder)
         log.info("demos: %s from %s", ", ".join(demos) or "none", settings.demos_path)
@@ -345,7 +348,7 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
     @app.get("/api/health")
     async def health():
         defaults = get_config()
-        return {"ok": True, "demos": sorted(demos),
+        return {"ok": True, "demos": sorted(demos), "model": model_status(),
                 "llm": {"server": getattr(llm_factory, "server_available", True),
                         "provider": settings.server_llm_provider,
                         "models": list(settings.server_llm_models)},
@@ -363,8 +366,12 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
 
     @app.get("/api/ready")
     def ready():
-        """200 when the database answers and every demo in CODERAG_DEMOS_DIR is loaded, else 503."""
-        checks = {}
+        """
+        200 when the database answers and every demo in CODERAG_DEMOS_DIR is loaded, else 503.
+        The embedding model may still be loading (the startup probe must not wait for it: pages and
+        graphs work without it); a model that failed to load is a 503.
+        """
+        checks = {"model": "ok" if model_status() != "failed" else "failed to load"}
         try:
             db.ping()
             checks["database"] = "ok"
@@ -373,7 +380,8 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
         not_loaded = [d for d in expected_demos if d not in demos]
         checks["demos"] = "ok" if not not_loaded else f"not loaded: {', '.join(not_loaded)}"
         ok = all(v == "ok" for v in checks.values())
-        return JSONResponse({"ready": ok, "checks": checks, "demos": sorted(demos)}, status_code=200 if ok else 503)
+        return JSONResponse({"ready": ok, "checks": checks, "demos": sorted(demos), "model": model_status()},
+                            status_code=200 if ok else 503)
 
     @app.get("/api/demos")
     def list_demos():
@@ -656,10 +664,18 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
             release()
             raise
         server_key = llm is not None and not own_key
-        deadline = time.monotonic() + settings.ask_timeout
 
         def events():
             collected, text = [], []
+            if model_status() == "loading":           # a question right after a cold start
+                yield _sse({"type": "status", "message": "Warming up the search model…"})
+            try:
+                if hasattr(embedder, "wait_ready"):
+                    embedder.wait_ready()
+            except ModelUnavailable as e:
+                yield _sse({"type": "error", "code": "model_unavailable", "message": str(e)})
+                return
+            deadline = time.monotonic() + settings.ask_timeout      # the warm-up doesn't count
             stream = agent.stream(body.question, llm=llm, debug=body.debug, **overrides)
             for event in stream:
                 if event["type"] not in ("sources", "done") and time.monotonic() > deadline:
@@ -701,6 +717,10 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
     def http_error(request, exc):
         return JSONResponse({"error": exc.detail}, status_code=exc.status_code,
                             headers=getattr(exc, "headers", None))
+
+    @app.exception_handler(ModelUnavailable)
+    def model_unavailable(request, exc):
+        return JSONResponse({"error": str(exc)}, status_code=503, headers={"Retry-After": "5"})
 
     @app.exception_handler(Rebuilding)
     def rebuilding(request, exc):

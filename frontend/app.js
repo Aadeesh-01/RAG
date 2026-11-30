@@ -1198,7 +1198,9 @@ async function ask(question) {
       if (done) break;
       for (const event of feed(decoder.decode(value, { stream: true }))) {
         const data = event.data;
-        if (event.type === "sources") {
+        if (event.type === "status") {                     // e.g. the search model warming up after a cold start
+          status.querySelector(".saying").textContent = data.message;
+        } else if (event.type === "sources") {
           sources = data.sources;
           const section = renderSources(sources);
           if (data.repo_map) {

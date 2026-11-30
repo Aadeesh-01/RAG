@@ -511,8 +511,10 @@ email. Budgets may be unavailable on some sponsorship offers. In that case, chec
 instead.
 
 **Cold start.** The first request after the app has scaled to zero waits for a replica to start. That means
-pulling the image if the node doesn't have it, mounting `/data`, and loading the model and the demos. The
-server itself is ready in about 10 s. Measured on eastasia, a request after more than 7 idle minutes took 73 s,
+pulling the image if the node doesn't have it, mounting `/data`, and loading the demos. The embedding model
+loads on a background thread, so pages, demos and graphs are served within a couple of seconds of the server
+starting. A question asked before the model is ready shows "Warming up the search model…" and waits for it
+(about 10 s), and `/api/health` reports `"model": "loading" | "ready" | "failed"`. Measured on eastasia, a request after more than 7 idle minutes took 73 s,
 and the next one took 0.4 s. Most of the wait is the platform scheduling a replica and pulling the image. The
 startup probe allows the server 120 s.
 To avoid cold starts, use `--min-replicas 1`, but then a replica is billed for every second of the month,
