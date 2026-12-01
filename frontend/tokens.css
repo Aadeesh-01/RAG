@@ -19,7 +19,10 @@
   /* measures */
   --measure: 66ch; --measure-narrow: 44ch; --measure-note: 56ch; --measure-hint: 32ch;
   --site-width: 76rem; --app-width: 110rem; --dialog-w: 30rem; --dialog-w-l: 48rem; --login-w: 26rem; --menu-w: 20rem; --focus-w: 76rem;
-  --col-ask: minmax(22rem, 0.9fr); --col-graph: minmax(26rem, 1.4fr); --col-node: minmax(17rem, 0.65fr);
+  /* the workspace (Gridline's map page): Ask beside a full-height graph, its controls floating on it */
+  --col-ask: clamp(20rem, 25%, 26.25rem); --work-gap: var(--space-sm);
+  --details-w: 20rem; --filters-w: 16rem; --info-w: 24rem; --float-inset: 12px; --float-blur: 12px; --sheet-h: 72dvh;
+  --stats-h: 32px;
 
   /* space */
   --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px;
@@ -32,7 +35,7 @@
   --hero-graph-h: 300px; --hero-graph-h-s: 220px; --code-max-h: 320px; --field-max-h: 160px; --progress-h: 6px; --skeleton-h: 0.9em;
   --graph-label: 12px; --graph-stroke: 1px; --graph-stroke-2: 1.5px; --graph-stroke-3: 2.5px; --graph-halo: 3px;
   --gutter-digits: 5.5ch; --gutter-digits-s: 4ch; --gutter-digits-xs: 3.5ch; --gutter-gap: 1.5ch; --sid-col: 2.75rem;
-  --thumb-w: 64px; --thumb-h: 48px; --scale-w: 14px; --tile-chart-h: 28px; --bubble-max: 86%;
+  --thumb-w: 48px; --thumb-h: 36px; --scale-w: 10px; --tile-chart-h: 28px; --bubble-max: 86%;
   --fade: 32px; --scrollbar: 10px; --scrollbar-pad: 3px;
   /* Home (Gridline's dashboard): page width, icon tiles, the status strip, the search field */
   --home-width: 96rem; --home-top: 48px; --home-card-gap: 44px; --home-empty-h: 12rem;
@@ -80,6 +83,10 @@
   --color-bubble: var(--color-ink); --color-bubble-ink: var(--color-primary-ink);
   --shadow-card: 0 1px 2px oklch(20% 0.02 60 / 0.03), 0 10px 30px -12px oklch(20% 0.02 60 / 0.08);
   --shadow-pop: 0 4px 12px oklch(20% 0.02 60 / 0.06), 0 24px 48px -16px oklch(20% 0.02 60 / 0.18);
+  --shadow-float: 0 1px 2px oklch(20% 0.02 60 / 0.06), 0 8px 24px -8px oklch(20% 0.02 60 / 0.2);
+  /* what floats on the graph: controls lift off it; the details panel is a deeper, frosted pane */
+  --color-float: color-mix(in oklab, var(--color-card) 95%, transparent);
+  --color-details: color-mix(in oklab, var(--color-card-2) 95%, transparent);
 
   /* hop distance: how far from a direct match the code was reached (also the node colours) */
   --hop-0: var(--color-accent); --hop-1: oklch(60% 0.085 200); --hop-2: oklch(70% 0.065 200); --hop-3: oklch(80% 0.045 200);
@@ -124,6 +131,9 @@
   --color-bubble: oklch(98.5% 0 0); --color-bubble-ink: oklch(14.5% 0 0);
   --shadow-card: none;
   --shadow-pop: 0 24px 48px -16px oklch(0% 0 0 / 0.6);
+  --shadow-float: 0 8px 24px -8px oklch(0% 0 0 / 0.6);
+  --color-float: color-mix(in oklab, var(--color-card-2) 95%, transparent);
+  --color-details: color-mix(in oklab, var(--color-card) 95%, transparent);
   --hop-0: var(--color-accent); --hop-1: oklch(60% 0.1 200); --hop-2: oklch(50% 0.08 200); --hop-3: oklch(41% 0.06 200);
   --hop-none: oklch(40% 0 0);
   --cat-calls: oklch(62% 0 0); --cat-inherits: oklch(62% 0 0);

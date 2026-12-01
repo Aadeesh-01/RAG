@@ -66,6 +66,17 @@
         </div>
         <button id="add-repo-button" class="primary small" type="button" title="Index a GitHub repository">+ Add repo</button>
       </div>
+      <!-- the open repository at a glance: one pill (or an info icon when the bar is narrow); details in a popover -->
+      <div id="repo-widget" class="repo-widget" hidden>
+        <div class="stats-pill">
+          <button id="repo-stats" class="stats-open" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="repo-info"></button>
+          <button id="repo-update" class="stats-update fresh" type="button" hidden>New commits <span aria-hidden="true">↑</span></button>
+        </div>
+        <button id="repo-info-button" class="icon-button stats-icon" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="repo-info" aria-label="Repository details" title="Repository details">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+          <span class="stats-icon-dot" hidden></span>
+        </button>
+      </div>
     </div>
 
     <div class="topbar-end">
@@ -91,14 +102,8 @@
   <p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
 
   <main class="main">
-    <!-- ── the workspace: tiles, then Ask · Graph · Node ─────────────────── -->
+    <!-- ── the workspace: Ask on the left, the graph in the rest; the graph's controls float on it ── -->
     <section id="view-work" class="workspace" aria-label="Workspace">
-      <header id="repo-head" class="repo-head" data-col="overview">
-        <div class="repo-head-skeleton" aria-hidden="true"><span></span><span></span></div>
-      </header>
-
-      <div id="tiles" class="tiles" data-col="overview" aria-label="Repository at a glance"></div>
-
       <div class="columns">
         <section class="card ask-panel" data-col="ask" aria-label="Ask">
           <div id="jobs" class="jobs" aria-live="polite"></div>
@@ -118,66 +123,100 @@
           </form>
         </section>
 
-        <section id="graph-panel" class="card graph-card" data-col="graph" aria-label="Call graph">
-          <div class="graph-toolbar">
-            <h2 class="card-title">Graph <span id="graph-subtitle" class="card-subtitle"></span></h2>
-            <div class="toolbar" role="group" aria-label="Graph tools">
-              <button id="layout-toggle" type="button" class="icon-button" aria-pressed="false" aria-label="Lay out by call distance" title="Lay out by call distance (rings)" hidden>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/></svg></button>
-              <button id="zoom-out" type="button" class="icon-button" aria-label="Zoom out" title="Zoom out (-)">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
-              <button id="zoom-in" type="button" class="icon-button" aria-label="Zoom in" title="Zoom in (+)">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12"/></svg></button>
-              <button id="zoom-fit" type="button" class="icon-button" aria-label="Fit the graph to the view" title="Fit (0, or double-click the background)">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
-              <button id="graph-toggle" type="button" class="icon-button" aria-pressed="false" aria-label="Show the full graph" title="Show the full graph" hidden>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><circle cx="12" cy="10" r="2"/><path d="M5 6l7 4 7-4M12 10v8"/></svg></button>
+        <section id="graph-panel" class="graph-card" data-col="graph" aria-labelledby="graph-title">
+          <div class="graph-wrap">
+            <svg id="graph" role="group" aria-label="Call graph. Use the arrow keys to move between functions and Enter to open one." aria-describedby="graph-hint"></svg>
+            <canvas id="graph-canvas" tabindex="0" role="application" aria-describedby="graph-hint" hidden></canvas>
+            <p id="graph-hint" class="graph-hint"></p>
+          </div>
+
+          <!-- the selected node: a details panel over the graph's right edge (a bottom sheet on phones) -->
+          <aside id="node-panel" class="details-panel" aria-labelledby="node-panel-title" hidden>
+            <div class="details-head">
+              <div>
+                <h2 id="node-panel-title" class="details-title">Details</h2>
+                <p id="node-panel-kind" class="details-sub"></p>
+              </div>
+              <button id="node-panel-close" type="button" class="icon-button" aria-label="Close details" title="Close (Esc)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+            </div>
+            <div id="node-panel-body" class="details-body" aria-live="polite"></div>
+          </aside>
+
+          <!-- top left: the key and filters, and what the graph shows -->
+          <div class="graph-float graph-tl">
+            <button id="filters-button" type="button" class="float-button" aria-expanded="false" aria-controls="graph-filters">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></svg>
+              Filters <span id="filters-count" class="float-count" hidden></span>
+            </button>
+            <h2 id="graph-title" class="graph-caption">Graph <span id="graph-subtitle"></span></h2>
+          </div>
+          <div id="graph-filters" class="float-panel filters-panel" role="group" aria-labelledby="graph-filters-title" hidden>
+            <div class="float-panel-head">
+              <h3 id="graph-filters-title">Key and filters</h3>
+              <button id="filters-close" type="button" class="icon-button" aria-label="Close filters" title="Close (Esc)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+            </div>
+            <div class="float-panel-body">
+              <ul id="graph-key" class="legend" aria-label="Graph key">
+                <li id="legend-cited" title="Code the answer cites"><i class="dot dot--cited" aria-hidden="true"></i>Cited <b id="count-cited"></b></li>
+                <li id="legend-retrieved" title="Sent to the model as context, but not cited in the answer"><i class="dot dot--retrieved" aria-hidden="true"></i>Also retrieved <b id="count-retrieved"></b></li>
+                <li id="legend-neighbour" title="Connected to the answer’s code, but not sent to the model"><i class="dot dot--neighbour" aria-hidden="true"></i>Neighbour</li>
+                <li><i class="key-line" aria-hidden="true"></i>Calls</li>
+                <li id="legend-inherits"><i class="key-line key-line--inherits" aria-hidden="true"></i>Inherits</li>
+                <li id="legend-trail" title="The call-graph path that pulled a source into the answer" hidden><i class="key-line key-line--trail" aria-hidden="true"></i>Path to a source</li>
+              </ul>
+              <div class="relation-filters">
+                <h4>Show</h4>
+                <ul class="legend legend-relations" aria-label="Show the answer's code by how it was found">
+                  <li class="legend-relation" data-relation="match" hidden><button type="button" class="filter-pill tiny" aria-pressed="true" title="Found by searching the code for the question. Click to hide or show these.">Direct match</button></li>
+                  <li class="legend-relation" data-relation="callee" hidden><button type="button" class="filter-pill tiny" aria-pressed="true" title="Called by a source on its path. Click to hide or show these.">Called</button></li>
+                  <li class="legend-relation" data-relation="caller" hidden><button type="button" class="filter-pill tiny" aria-pressed="true" title="Calls a source on its path. Click to hide or show these.">Caller</button></li>
+                  <li class="legend-relation" data-relation="parent" hidden><button type="button" class="filter-pill tiny" aria-pressed="true" title="A base class of a source on its path. Click to hide or show these.">Base class</button></li>
+                  <li class="legend-relation" data-relation="child" hidden><button type="button" class="filter-pill tiny" aria-pressed="true" title="A subclass of a source on its path. Click to hide or show these.">Subclass</button></li>
+                  <li class="legend-relation" data-relation="method" hidden><button type="button" class="filter-pill tiny" aria-pressed="true" title="The class of a matched method, or a method of a matched class. Click to hide or show these.">Member</button></li>
+                </ul>
+                <p id="relations-none" class="float-note">Ask a question to filter its code by how it was found.</p>
+              </div>
             </div>
           </div>
-          <div class="graph-stage">
-            <div id="thumbs" class="thumbs" aria-label="Recent answers" role="group"></div>
-            <div class="graph-wrap">
-              <svg id="graph" role="group" aria-label="Call graph. Use the arrow keys to move between functions and Enter to open one." aria-describedby="graph-hint"></svg>
-              <canvas id="graph-canvas" tabindex="0" role="application" aria-describedby="graph-hint" hidden></canvas>
-              <p id="graph-hint" class="graph-hint"></p>
-            </div>
-            <div class="hop-scale" aria-label="Hop distance from a direct match">
-              <span class="scale-title">Hops</span>
-              <ol class="scale">
-                <li data-hop="0"><i aria-hidden="true"></i><span>Direct match</span></li>
-                <li data-hop="1"><i aria-hidden="true"></i><span>1</span></li>
-                <li data-hop="2"><i aria-hidden="true"></i><span>2</span></li>
-                <li data-hop="3"><i aria-hidden="true"></i><span>3+</span></li>
-                <li data-hop="none"><i aria-hidden="true"></i><span>Neighbour</span></li>
-              </ol>
-            </div>
+
+          <!-- top right: the last answers' subgraphs, a slim strip -->
+          <div id="thumbs" class="graph-float thumbs" aria-label="Recent answers" role="group"></div>
+
+          <!-- bottom left: hop distance -->
+          <div class="graph-float hop-scale" role="group" aria-label="Hop distance from a direct match">
+            <span class="scale-title">Hops</span>
+            <ol class="scale">
+              <li data-hop="0"><i aria-hidden="true"></i><span>Direct match</span></li>
+              <li data-hop="1"><i aria-hidden="true"></i><span>1</span></li>
+              <li data-hop="2"><i aria-hidden="true"></i><span>2</span></li>
+              <li data-hop="3"><i aria-hidden="true"></i><span>3+</span></li>
+              <li data-hop="none"><i aria-hidden="true"></i><span>Neighbour</span></li>
+            </ol>
           </div>
-          <details id="tray" class="tray" hidden>
-            <summary><span id="tray-title">Unconnected</span></summary>
+
+          <!-- bottom centre: nodes with no edges wait in a tray -->
+          <details id="tray" class="graph-float tray" hidden>
+            <summary><span id="tray-title">Unconnected</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></summary>
             <div id="tray-list" class="tray-list"></div>
           </details>
-          <ul class="legend" aria-label="Graph key">
-            <li id="legend-cited" title="Code the answer cites"><i class="dot dot--cited" aria-hidden="true"></i>Cited <b id="count-cited"></b></li>
-            <li id="legend-retrieved" title="Sent to the model as context, but not cited in the answer"><i class="dot dot--retrieved" aria-hidden="true"></i>Also retrieved <b id="count-retrieved"></b></li>
-            <li id="legend-neighbour" title="Connected to the answer’s code, but not sent to the model"><i class="dot dot--neighbour" aria-hidden="true"></i>Neighbour</li>
-            <li><i class="key-line" aria-hidden="true"></i>Calls</li>
-            <li id="legend-inherits"><i class="key-line key-line--inherits" aria-hidden="true"></i>Inherits</li>
-            <li id="legend-trail" title="The call-graph path that pulled a source into the answer" hidden><i class="key-line key-line--trail" aria-hidden="true"></i>Path to a source</li>
-            <li class="legend-relation" data-relation="match" hidden><button type="button" class="filter-pill tiny" aria-pressed="true" title="Found by searching the code for the question. Click to hide or show these.">Direct match</button></li>
-            <li class="legend-relation" data-relation="callee" hidden><button type="button" class="filter-pill tiny" aria-pressed="true" title="Called by a source on its path. Click to hide or show these.">Called</button></li>
-            <li class="legend-relation" data-relation="caller" hidden><button type="button" class="filter-pill tiny" aria-pressed="true" title="Calls a source on its path. Click to hide or show these.">Caller</button></li>
-            <li class="legend-relation" data-relation="parent" hidden><button type="button" class="filter-pill tiny" aria-pressed="true" title="A base class of a source on its path. Click to hide or show these.">Base class</button></li>
-            <li class="legend-relation" data-relation="child" hidden><button type="button" class="filter-pill tiny" aria-pressed="true" title="A subclass of a source on its path. Click to hide or show these.">Subclass</button></li>
-            <li class="legend-relation" data-relation="method" hidden><button type="button" class="filter-pill tiny" aria-pressed="true" title="The class of a matched method, or a method of a matched class. Click to hide or show these.">Member</button></li>
-          </ul>
-        </section>
 
-        <aside id="node-panel" class="card node-panel" data-col="graph" aria-label="Selected node" aria-live="polite">
-          <div class="node-empty">
-            <h2 class="card-title">Selected node</h2>
-            <p>Select a node in the graph, or a source under an answer, to see what it is, who calls it, and its code.</p>
+          <!-- bottom right: the camera and the layout -->
+          <div class="graph-float zoom-stack" role="group" aria-label="Graph tools">
+            <button id="zoom-in" type="button" class="icon-button" aria-label="Zoom in" title="Zoom in (+)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+            <button id="zoom-out" type="button" class="icon-button" aria-label="Zoom out" title="Zoom out (-)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+            <button id="zoom-fit" type="button" class="icon-button" aria-label="Fit the graph to the view" title="Fit (0, or double-click the background)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/></svg></button>
+            <button id="layout-toggle" type="button" class="icon-button" aria-pressed="false" aria-label="Lay out by call distance" title="Lay out by call distance (rings)" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg></button>
+            <button id="graph-toggle" type="button" class="icon-button" aria-pressed="false" aria-label="Show the full graph" title="Show the full graph" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8"/></svg></button>
           </div>
-        </aside>
+        </section>
       </div>
     </section>
 
@@ -248,6 +287,9 @@
     </section>
   </main>
   </div>
+
+  <!-- ── the open repository's details: a popover under the top bar's stats pill ── -->
+  <div id="repo-info" class="repo-info" role="dialog" aria-labelledby="repo-info-title" tabindex="-1" hidden></div>
 
   <!-- ── the focus overlay: one node, enlarged ──────────────────────────── -->
   <dialog id="focus" class="focus" aria-labelledby="focus-title">
