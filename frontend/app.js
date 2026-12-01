@@ -223,8 +223,14 @@ function isNarrow() {
   return window.matchMedia("(max-width: 60rem)").matches;
 }
 
+/** Bring the question field on screen: the Ask view on a phone, or out of the full-width Graph view. */
+function showAsk() {
+  if (isNarrow() || state.view === "graph") setView("ask");
+}
+
 function setView(name, { focus = false } = {}) {
   closeRowMenu();
+  closeRepoInfo();
   state.view = name;
   document.body.dataset.view = name;
   document.querySelectorAll(".pill-nav button").forEach((b) => {
@@ -240,7 +246,8 @@ function setView(name, { focus = false } = {}) {
     // leaving Home before any repository was opened: the last one, else the first demo
     state.picking = true;
     selectRepo(state.home?.last_repo?.id || state.demos[0]?.id).finally(() => { state.picking = false; });
-  } else if (name === "graph") requestAnimationFrame(() => drawGraph());
+  } else requestAnimationFrame(() => drawGraph());       // the graph's area changes with the view (Ask beside it, or not)
+  if (!repos && !home) requestAnimationFrame(fitRepoWidget);
   if (focus && name === "ask") $("#question").focus();
   if (focus && name === "overview") window.scrollTo({ top: 0 });
 }
@@ -770,6 +777,7 @@ async function syncJobs() {
   }
   if (state.view === "repos") renderRepos();
   if (state.view === "home") renderHomeRepos();
+  if (state.demo) renderRepoWidget(state.demo);          // the pill shows a job on the open repo as it runs
   if ([...latest.values()].some(isActive)) jobsTimer = setTimeout(syncJobs, 2000);
 }
 
@@ -783,6 +791,7 @@ function trackJob(job) {
   if (job.status === "ready") { jobFinished(job); return; }
   if (state.view === "repos") renderRepos();
   if (state.view === "home") renderHomeRepos();
+  if (state.demo) renderRepoWidget(state.demo);
   syncJobs();
 }
 
@@ -842,31 +851,7 @@ function renderFacts(demo) {
     check ? el("div", { class: "row" }, check, " ", result) : null);
 }
 
-/** The repository's name, description and meta line above the tiles. */
-function renderRepoHead(demo) {
-  const head = $("#repo-head");
-  if (!demo) {
-    head.replaceChildren(el("div", { class: "repo-head-skeleton", "aria-hidden": "true" }, el("span"), el("span")));
-    return;
-  }
-  const languages = Object.entries(demo.languages || {}).sort((a, b) => b[1] - a[1]);
-  fill(head, 
-    el("h1", {}, demo.url ? el("a", { href: `${demo.url}/tree/${demo.sha}`, target: "_blank", rel: "noopener", text: demo.name }) : demo.name),
-    el("div", { class: "meta" },
-      demo.sha ? el("span", {}, "commit ", el("code", { text: demo.sha.slice(0, 7) })) : null,
-      demo.built && formatDate(demo.built) ? el("span", { text: `indexed ${formatDate(demo.built)}` }) : null,
-      demo.indexed_with ? el("span", {}, el("code", { text: demo.indexed_with })) : null,
-      languages.length ? el("span", { class: "dots", title: languages.map(([l, n]) => `${plural(n, `${l} file`)}`).join(", ") },
-        languages.slice(0, 6).map(([label, n]) => el("span", { class: "lang", title: plural(n, `${label} file`) }, dot(null, languageKey(label)), label))) : null,
-      isMine(demo.id) ? freshnessNote(demo) : null,
-      demo.reindex_to ? el("button", { type: "button", class: "link-button reindex",
-        title: `Indexed with ${demo.indexed_with || "an older version"}. Rebuild it with ${demo.reindex_to}: `
-          + "other languages and links across them (HTTP, JNI, ctypes) are indexed too.",
-        text: `Re-index with ${demo.reindex_to}`, onclick: (e) => reindexRepo(demo, e.currentTarget) }) : null),
-    repoDescription(demo) ? el("p", { class: "description", text: repoDescription(demo).replace(/ -> /g, " → ") }) : null);
-}
-
-// ── the stat tiles ──────────────────────────────────────────────────────────
+// ── questions asked: the stats pill's fourth number ────────────────────────
 // Signed in: the counts come from the server's history (all your questions about the repo);
 // signed out: this session's questions, kept in memory only.
 function askedMeta(repoId) {
@@ -907,49 +892,227 @@ function bars(values, { current = -1, empty = false, cat = null } = {}) {
       el("i", { style: `--v:${(v.value / max).toFixed(3)}` }))));
 }
 
-function tile(label, value, note, chart) {
-  return el("div", { class: "tile" },
-    el("span", { class: "label", text: label }),
-    value === null ? el("span", { class: "value pending", "aria-label": "loading" }) : el("span", { class: "value", text: value.toLocaleString() }),
-    el("span", { class: "note" }, el("span", {}, note), chart));
-}
+// ── the open repository at a glance: a stats pill in the top bar, everything else in its popover ──
+const BRIDGE_NAMES = { http: "HTTP", jni: "JNI", ctypes_cffi: "ctypes/cffi" };
 
-function renderTiles(demo) {
-  const box = $("#tiles");
-  if (!demo) {
-    box.replaceChildren(...["Files", "Functions", "Bridges", "Questions asked"].map((l) => tile(l, null, "", bars([]))));
-    return;
-  }
+/**
+ * The four numbers for a repo (files, functions, bridges, questions asked), each with the note and the
+ * mini chart the tiles used to carry. A value of null: still counting.
+ */
+function repoStats(demo) {
   const overview = state.overviews.get(demo.id);
   const graph = state.graphs.get(demo.id);
   const c = overview?.counts || demo.counts || {};
   const languages = Object.entries(demo.languages || {}).sort((a, b) => b[1] - a[1]);
-  const filesNote = languages.length > 1 ? plural(languages.length, "language") : languages[0]?.[0] || "no languages recorded";
-  const files = tile("Files", c.files ?? demo.counts?.files ?? 0, filesNote,
-    bars(languages.slice(0, 8).map(([l, n]) => ({ value: n, title: plural(n, `${l} file`), cat: `var(--lang-${languageKey(l)})` })), { empty: !languages.length }));
-
   const packages = overview?.packages || [];
-  const functions = tile("Functions", graph ? c.functions ?? 0 : null,
-    overview ? `${plural(c.classes ?? 0, "class", "classes")}, ${plural(packages.length, "package")}` : "counting…",
-    bars(packages.slice(0, 8).map((p) => ({ value: p.functions, title: `${p.name}: ${plural(p.functions, "function")}` })), { empty: !packages.length }));
-
   const b = bridgeCounts(graph?.links);
   const mechanisms = Object.entries(b.byMechanism).sort((x, y) => y[1] - x[1]);
-  const BRIDGE_NAMES = { http: "HTTP", jni: "JNI", ctypes_cffi: "ctypes/cffi" };
-  const bridgeNote = !graph ? "counting…" : b.total ? mechanisms.map(([m]) => BRIDGE_NAMES[m] || m).join(", ")
-    : demo.bridges_checked ? (languages.length > 1 ? "none found" : "one language") : "not checked (re-index)";
-  const bridges = tile("Bridges", graph ? b.total : null, bridgeNote,
-    bars(mechanisms.map(([m, n]) => ({ value: n, title: `${BRIDGE_NAMES[m] || m}: ${plural(n, "bridge")}` })), { empty: !b.total, cat: "var(--cat-bridge)" }));
-
   const asked = askedMeta(demo.id);
   const perDay = asked?.perDay || [0, 0, 0, 0, 0, 0, 0];
   const today = perDay[perDay.length - 1];
   const dayName = (back) => { const d = new Date(); d.setDate(d.getDate() - back); return WEEKDAY.format(d); };
-  const questions = tile("Questions asked", asked ? asked.total : null,
-    !asked ? "counting…" : today ? el("b", { class: "up", text: `+${today} today` })
-      : asked.total ? "none today" : currentUser() ? "none yet" : "this session",
-    bars(perDay.map((n, i) => ({ value: n, title: `${dayName(6 - i)}: ${plural(n, "question")}` })), { current: 6, empty: !asked?.total }));
-  box.replaceChildren(files, functions, bridges, questions);
+  return [
+    { key: "files", label: "Files", unit: ["file", "files"], value: c.files ?? demo.counts?.files ?? 0,
+      note: languages.length > 1 ? plural(languages.length, "language") : languages[0]?.[0] || "no languages recorded",
+      chart: () => bars(languages.slice(0, 8).map(([l, n]) => ({ value: n, title: plural(n, `${l} file`), cat: `var(--lang-${languageKey(l)})` })), { empty: !languages.length }) },
+    { key: "functions", label: "Functions", unit: ["fn", "fn"], spoken: ["function", "functions"], value: graph ? c.functions ?? 0 : null,
+      note: overview ? `${plural(c.classes ?? 0, "class", "classes")}, ${plural(packages.length, "package")}` : "counting…",
+      chart: () => bars(packages.slice(0, 8).map((p) => ({ value: p.functions, title: `${p.name}: ${plural(p.functions, "function")}` })), { empty: !packages.length }) },
+    { key: "bridges", label: "Bridges", unit: ["bridge", "bridges"], value: graph ? b.total : null,
+      note: !graph ? "counting…" : b.total ? mechanisms.map(([m]) => BRIDGE_NAMES[m] || m).join(", ")
+        : demo.bridges_checked ? (languages.length > 1 ? "none found" : "one language") : "not checked (re-index)",
+      chart: () => bars(mechanisms.map(([m, n]) => ({ value: n, title: `${BRIDGE_NAMES[m] || m}: ${plural(n, "bridge")}` })), { empty: !b.total, cat: "var(--cat-bridge)" }) },
+    { key: "asked", label: "Questions asked", unit: ["asked", "asked"], spoken: ["question asked", "questions asked"], value: asked ? asked.total : null,
+      note: !asked ? "counting…" : today ? `+${today} today` : asked.total ? "none today" : currentUser() ? "none yet" : "this session",
+      up: Boolean(asked && today),
+      chart: () => bars(perDay.map((n, i) => ({ value: n, title: `${dayName(6 - i)}: ${plural(n, "question")}` })), { current: 6, empty: !asked?.total }) },
+  ];
+}
+
+/** A job running on this repo now: its own rebuild, or the new index an "Update to latest" is building for it. */
+function repoJob(demo) {
+  for (const [id, j] of state.jobs) {
+    if ((id === demo.id || state.replacing.get(id) === demo.id) && isActive(j.raw)) return j.raw;
+  }
+  return null;
+}
+
+/** The top bar's pill: "17 files | 454 fn | 0 bridges | 5 asked", and "New commits ↑" when the branch moved on. */
+function renderRepoWidget(demo) {
+  const widget = $("#repo-widget");
+  widget.hidden = !demo;
+  if (!demo) { closeRepoInfo(); return; }
+  const stats = repoStats(demo);
+  const open = $("#repo-stats");
+  fill(open, ...stats.map((s) => el("span", { class: "seg", "data-k": s.key },
+    s.value === null ? el("i", { class: "seg-pending", "aria-hidden": "true" }) : el("b", { text: s.value.toLocaleString() }),
+    ` ${s.value === 1 ? s.unit[0] : s.unit[1]}`)));
+  const spoken = stats.map((s) => (s.value === null ? `${s.label.toLowerCase()} counting`
+    : `${s.value.toLocaleString()} ${s.value === 1 ? (s.spoken || s.unit)[0] : (s.spoken || s.unit)[1]}`));
+  open.setAttribute("aria-label", `${demo.name} details: ${spoken.join(", ")}`);
+  open.title = `${demo.name}: commit, index, languages and actions`;
+  syncRepoUpdate(demo);
+  if (infoPopover.box) fillRepoInfo(demo);
+  requestAnimationFrame(fitRepoWidget);
+}
+
+/** The warn segment: "New commits ↑" (runs Update to latest), or the progress of the job it started. */
+function syncRepoUpdate(demo) {
+  const button = $("#repo-update");
+  const dotBadge = $(".stats-icon-dot");
+  const job = repoJob(demo);
+  const show = (on) => { button.hidden = !on; dotBadge.hidden = !on; };
+  if (job) {
+    const percent = Math.round((job.progress || 0) * 100);
+    button.disabled = true;
+    button.dataset.state = "running";
+    button.textContent = job.status === "queued" ? "Queued" : `Indexing ${percent}%`;
+    button.title = job.message || "";
+    show(true);
+    return;
+  }
+  delete button.dataset.state;
+  button.disabled = false;
+  button.replaceChildren("New commits ", el("span", { "aria-hidden": "true", text: "↑" }));
+  show(false);
+  if (!isMine(demo.id)) return;
+  freshnessOf(demo.id).then((f) => {
+    if (state.demo !== demo || repoJob(demo)) return;
+    if (!f?.behind) { show(false); return; }
+    const commits = f.new_commits ? plural(f.new_commits, "new commit") : "New commits";
+    button.title = `${commits} on the branch: indexed at ${String(f.indexed_commit).slice(0, 7)}, now at ${String(f.latest_commit).slice(0, 7)}. Update to latest.`;
+    button.setAttribute("aria-label", `${commits}: update to latest`);
+    show(true);
+  });
+}
+
+/** Wide enough for the pill and the switcher's full name? Otherwise the pill folds into an info icon. */
+function fitRepoWidget() {
+  const widget = $("#repo-widget");
+  if (widget.hidden || !widget.offsetParent) return;
+  widget.classList.remove("compact");
+  const name = $("#repo-current"), box = $(".repo-switch");
+  const tight = name.scrollWidth > name.clientWidth + 1 || box.scrollWidth > box.clientWidth + 1;
+  widget.classList.toggle("compact", tight);
+}
+
+// the popover: what the page header and the tiles used to show, one click from the pill
+const infoPopover = { box: null, opener: null, listen: null };
+
+function fillRepoInfo(demo) {
+  const box = $("#repo-info");
+  const languages = Object.entries(demo.languages || {}).sort((a, b) => b[1] - a[1]);
+  const [owner, name] = demo.name.includes("/") ? demo.name.split("/") : [null, demo.name];
+  const description = repoDescription(demo);
+  const title = [owner ? el("span", { class: "owner", text: `${owner}/` }) : null, name];
+  const row = (label, ...value) => el("div", {}, el("dt", { text: label }), el("dd", {}, ...value));
+  const mine = isMine(demo.id);
+  const job = repoJob(demo);
+  const fresh = el("p", { class: "info-fresh", hidden: true });
+  const update = el("button", { type: "button", class: "secondary small fresh", text: "Update to latest", disabled: Boolean(job),
+    onclick: (e) => updateToLatest(demo, e.currentTarget) });
+  if (mine && !job) {
+    freshnessOf(demo.id).then((f) => {
+      if (!f?.behind || !fresh.isConnected) return;
+      fresh.textContent = `${f.new_commits ? plural(f.new_commits, "new commit") : "New commits"} on the branch since ${String(f.indexed_commit).slice(0, 7)}`;
+      fresh.hidden = false;
+    });
+  }
+  // a refill (counts arriving, a job's progress) keeps the keyboard where it was
+  const focused = box.contains(document.activeElement) && document.activeElement !== box ? document.activeElement.textContent : null;
+  fill(box,
+    el("div", { class: "info-head" },
+      el("span", { class: "info-tile" }, icon(LANGUAGE_ICONS[languageKey(languages[0]?.[0] || "")] || "folderGit")),
+      el("div", { class: "info-title" },
+        el("h2", { id: "repo-info-title" }, demo.url
+          ? el("a", { href: `${demo.url}/tree/${demo.sha || ""}`, target: "_blank", rel: "noopener" }, ...title, icon("externalLink", "info-ext"))
+          : title),
+        description ? el("p", { class: "info-desc", text: description.replace(/ -> /g, " → ") }) : null),
+      el("button", { type: "button", class: "icon-button", "aria-label": "Close repository details", title: "Close (Esc)",
+        onclick: () => closeRepoInfo({ focus: true }) }, icon("x"))),
+    el("dl", { class: "info-rows" },
+      demo.sha ? row("Commit", el("code", { text: demo.sha.slice(0, 7) })) : null,
+      demo.built && formatDate(demo.built) ? row("Indexed", formatDate(demo.built)) : null,
+      demo.indexed_with ? row("Version", demo.indexed_with) : null,
+      languages.length ? row("Languages", el("span", { class: "info-langs" },
+        languages.slice(0, 6).map(([label, n]) => el("span", { class: "lang", title: plural(n, `${label} file`) }, dot(null, languageKey(label)), label)))) : null),
+    el("ul", { class: "info-stats", "aria-label": "At a glance" }, repoStats(demo).map((s) => el("li", {},
+      el("span", { class: "label", text: s.label }),
+      s.value === null ? el("span", { class: "value pending", "aria-label": "counting" }) : el("span", { class: "value", text: s.value.toLocaleString() }),
+      el("span", { class: "note" }, el("span", { class: s.up ? "up" : null, text: s.note }), s.chart())))),
+    fresh,
+    job ? el("p", { class: "info-job", text: job.status === "queued" ? "Queued to index…" : `Indexing ${Math.round((job.progress || 0) * 100)}%: ${job.message || job.status}` }) : null,
+    mine || demo.reindex_to ? el("div", { class: "info-actions" },
+      mine ? update : null,
+      mine ? el("button", { type: "button", class: "secondary small", text: "Rebuild index", disabled: Boolean(job),
+        title: "Rebuild this index at the same commit and version (re-chunk and re-embed).", onclick: (e) => rebuildIndex(demo, e.currentTarget) }) : null,
+      demo.reindex_to ? el("button", { type: "button", class: "secondary small",
+        title: `Indexed with ${demo.indexed_with || "an older version"}. Rebuild it with ${demo.reindex_to}: `
+          + "other languages and links across them (HTTP, JNI, ctypes) are indexed too.",
+        text: `Re-index with ${demo.reindex_to}`, disabled: Boolean(job), onclick: (e) => reindexRepo(demo, e.currentTarget) }) : null) : null);
+  if (focused !== null) ([...box.querySelectorAll("a, button:not(:disabled)")].find((b) => b.textContent === focused) || box).focus();
+}
+
+/** Place the popover under its opener, inside the viewport. */
+function placeRepoInfo() {
+  const { box, opener } = infoPopover;
+  if (!box || !opener) return;
+  const r = opener.getBoundingClientRect(), m = box.getBoundingClientRect();
+  const pad = 8, vw = document.documentElement.clientWidth;
+  const left = Math.max(pad, Math.min(r.left + r.width / 2 - m.width / 2, vw - pad - m.width));
+  box.style.left = `${Math.round(left)}px`;
+  box.style.top = `${Math.round(r.bottom + pad)}px`;
+}
+
+function openRepoInfo(opener) {
+  if (!state.demo) return;
+  closeRowMenu();
+  closeRepoInfo();
+  const box = $("#repo-info");
+  fillRepoInfo(state.demo);
+  infoPopover.box = box;
+  infoPopover.opener = opener;
+  box.hidden = false;
+  if (typeof box.showPopover === "function") { box.setAttribute("popover", "manual"); box.showPopover(); }
+  placeRepoInfo();
+  for (const b of [$("#repo-stats"), $("#repo-info-button")]) b.setAttribute("aria-expanded", String(b === opener));
+  const listen = new AbortController();
+  infoPopover.listen = listen;
+  const inside = (t) => t instanceof Node && (box.contains(t) || opener.contains(t));
+  document.addEventListener("pointerdown", (e) => { if (!inside(e.target)) closeRepoInfo(); }, { capture: true, signal: listen.signal });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeRepoInfo({ focus: true }); }
+  }, { capture: true, signal: listen.signal });
+  // keyboard focus moving on past it closes it (a re-render that drops the focused button doesn't)
+  box.addEventListener("focusout", (e) => { if (e.relatedTarget && !inside(e.relatedTarget)) closeRepoInfo(); }, { signal: listen.signal });
+  window.addEventListener("resize", placeRepoInfo, { signal: listen.signal });
+  box.focus();
+}
+
+function closeRepoInfo({ focus = false } = {}) {
+  const { box, opener, listen } = infoPopover;
+  if (!box) return;
+  listen?.abort();
+  Object.assign(infoPopover, { box: null, opener: null, listen: null });
+  if (box.matches?.(":popover-open")) box.hidePopover();
+  box.removeAttribute("popover");
+  box.hidden = true;
+  for (const b of [$("#repo-stats"), $("#repo-info-button")]) b.setAttribute("aria-expanded", "false");
+  if (!focus) return;
+  if (opener?.isConnected && opener.offsetParent) { opener.focus(); return; }
+  // the pill folded into the icon (or back) while it was open: the one on screen now
+  fitRepoWidget();
+  ($("#repo-widget").classList.contains("compact") ? $("#repo-info-button") : $("#repo-stats")).focus();
+}
+
+function setupRepoWidget() {
+  const toggle = (e) => (infoPopover.opener === e.currentTarget ? closeRepoInfo() : openRepoInfo(e.currentTarget));
+  $("#repo-stats").addEventListener("click", toggle);
+  $("#repo-info-button").addEventListener("click", toggle);
+  $("#repo-update").addEventListener("click", (e) => { if (state.demo) updateToLatest(state.demo, e.currentTarget); });
+  const observer = new ResizeObserver(() => fitRepoWidget());
+  observer.observe($(".repo-switch"));
+  observer.observe($("#repo-button"));
 }
 
 // ── the chat's first card: the repository's shape ───────────────────────────
@@ -1046,13 +1209,12 @@ async function selectRepo(id) {
   state.selected = null;
   renderNodePanel(null);
   renderRepoMenu();
-  renderRepoHead(demo);
-  renderTiles(demo);
+  renderRepoWidget(demo);
   renderRepoCard(demo);
   renderThumbs();
   updateSavedCount();
-  loadHistory(demo.id).then(() => {           // the tile's count and the thumbnails come from history
-    if (state.demo === demo) { renderTiles(demo); renderThumbs(); updateSavedCount(); }
+  loadHistory(demo.id).then(() => {           // the pill's count and the thumbnails come from history
+    if (state.demo === demo) { renderRepoWidget(demo); renderThumbs(); updateSavedCount(); }
   });
   conversation.replaceChildren($("#repo-card"), ...(chat?.turns || []));
   syncRepoCard();
@@ -1068,7 +1230,7 @@ async function selectRepo(id) {
   if (state.demo === demo) {
     state.graph = graph;
     renderRepoCard(demo);
-    renderTiles(demo);
+    renderRepoWidget(demo);
     if (state.selected === null) renderNodePanel(null);
     drawGraph();
   }
@@ -1141,12 +1303,12 @@ async function ask(question) {
   setAskBusy(true);
   $("#question").value = "";
   autosize();
-  if (isNarrow()) setView("ask");
+  showAsk();
   updateUrl({ repo: state.demo.id, q: question });
   const repo = state.demo;               // the answer belongs here even if the visitor switches
   $("#conversation .cleared")?.remove();
   logAsked(repo.id);
-  renderTiles(repo);
+  renderRepoWidget(repo);
 
   const turnId = ++state.turn;
   const status = answerSkeleton("Searching the code…");
@@ -1242,7 +1404,7 @@ async function ask(question) {
             el("span", { class: "actions" }, copy,
               data.question_id ? shareControls(data.question_id, repo) : null,
               data.question_id ? feedbackButtons(data.question_id) : null)), answer.querySelector(".sources"));
-          if (data.question_id) loadHistory(repo.id).then(() => { if (state.demo?.id === repo.id) { renderTiles(repo); renderThumbs(); updateSavedCount(); } });
+          if (data.question_id) loadHistory(repo.id).then(() => { if (state.demo?.id === repo.id) { renderRepoWidget(repo); renderThumbs(); updateSavedCount(); } });
           else updateSavedCount();
           announce(cited.length ? `Answer ready. It cites ${sourceList(cited)}.`
             : sources.length ? `Answer ready. It cites none of the ${sources.length} sources.` : "Answer ready.");
@@ -1597,7 +1759,7 @@ function openSource(turn, n) {
   if (!row) return;
   const group = row.closest("details.also");
   if (group) group.open = true;
-  if (isNarrow()) setView("ask");
+  showAsk();
   row.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "center" });
   selectNode(Number(row.dataset.chunk));
 }
@@ -1648,6 +1810,11 @@ function syncLegend() {
   // relation keys: only the relations this answer has, each a toggle for its nodes
   const present = new Set(state.sources.map(relationOf));
   document.querySelectorAll(".legend-relation").forEach((li) => { li.hidden = !n || !present.has(li.dataset.relation); });
+  $("#relations-none").hidden = Boolean(n && present.size);
+  // the Filters button says how many of this answer's relations are switched off
+  const off = n ? [...present].filter((r) => hiddenRelations.has(r)).length : 0;
+  $("#filters-count").hidden = !off;
+  $("#filters-count").textContent = off ? `${off} off` : "";
 }
 
 /** The legend key for calls linked by name only (other languages, older indexes), added once. */
@@ -1954,6 +2121,51 @@ function symbolReach(kind, r) {
   return { up: w, down: w, left: w, right: w };
 }
 
+// ── the graph's floating controls: filters, details, the camera ─────────────
+const SHEET = "(max-width: 47.99rem)";        // a phone: the filters and the details open as bottom sheets
+const isSheet = () => window.matchMedia(SHEET).matches;
+
+/** Where the graph may start: below the controls floating in its top-left corner. */
+function floatTop() {
+  const corner = $(".graph-tl");
+  return corner?.offsetHeight ? corner.offsetTop + corner.offsetHeight + 8 : 10;
+}
+
+/** How much of the graph's right edge the details panel covers (none as a bottom sheet). */
+function detailsInset() {
+  const panel = $("#node-panel");
+  return panel.hidden || isSheet() ? 0 : panel.offsetWidth;
+}
+
+/** The key and the relation filters: a panel floating over the graph's top-left corner. */
+function setFilters(open, { focus = true } = {}) {
+  const panel = $("#graph-filters"), button = $("#filters-button");
+  if (panel.hidden === !open) return;
+  panel.hidden = !open;
+  button.setAttribute("aria-expanded", String(open));
+  if (open) $("#filters-close").focus();
+  else if (focus) button.focus();
+}
+
+function setupGraphControls() {
+  $("#filters-button").addEventListener("click", () => setFilters($("#graph-filters").hidden));
+  $("#filters-close").addEventListener("click", () => setFilters(false));
+  $("#node-panel-close").addEventListener("click", closeDetails);
+  // Esc closes the filters (when the keyboard is in them, or nothing else is open), else the details panel
+  $("#graph-panel").addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return;
+    const filters = $("#graph-filters"), details = $("#node-panel");
+    if (!filters.hidden && (filters.contains(e.target) || details.hidden)) { e.preventDefault(); setFilters(false); return; }
+    if (!details.hidden) { e.preventDefault(); closeDetails(); }
+  });
+  // as a bottom sheet, the filters close on a tap outside them
+  document.addEventListener("pointerdown", (e) => {
+    const filters = $("#graph-filters");
+    if (filters.hidden || !isSheet() || filters.contains(e.target) || $("#filters-button").contains(e.target)) return;
+    setFilters(false, { focus: false });
+  }, { capture: true });
+}
+
 function drawGraph() {
   syncLegend();
   const svg = window.d3 && d3.select("#graph");
@@ -2006,9 +2218,9 @@ function drawGraph() {
 
   const { width, height } = $(".graph-wrap").getBoundingClientRect();
   if (!width || !height) return;                       // hidden pane: drawn when shown, from where it was
-  // the graph is laid out and fitted below the pill, so the two never meet
-  const top = caption ? hint.offsetTop + hint.offsetHeight + 8 : 10;
-  const bottom = 10;
+  // the graph is laid out and fitted below the controls floating in the top-left corner (and below the hint pill)
+  const top = Math.max(caption ? hint.offsetTop + hint.offsetHeight + 8 : 10, floatTop());
+  const bottom = 16;
   const midY = top + (height - top - bottom) / 2;
   const rings = answer && state.graphLayout === "rings";
   const positions = positionsFor(`${state.demo?.id || "_"}${collapsed ? ":modules" : ""}`);
@@ -2268,18 +2480,27 @@ function drawGraph() {
     return { x0, x1, y0, y1 };
   };
   const room = height - top - bottom;
-  const SIDE_MARGIN = 10;
+  const SIDE_MARGIN = 16;
+  let touched = false;                                    // the visitor moved the camera since the last fit
   const fitTransform = () => {
+    const usable = width - detailsInset();                // the details panel covers the right edge
     let scale = 1, box = sceneBox(1);
     for (let i = 0; i < 4; i++) {
       box = sceneBox(scale);
-      const next = Math.min(1.5, (width - 2 * SIDE_MARGIN) / Math.max(box.x1 - box.x0, 1), room / Math.max(box.y1 - box.y0, 1));
+      const next = Math.min(1.5, (usable - 2 * SIDE_MARGIN) / Math.max(box.x1 - box.x0, 1), room / Math.max(box.y1 - box.y0, 1));
       const settled = Math.abs(next - scale) < 0.005;
       scale = next;
       if (settled) break;
     }
     const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2;
-    return { scale, transform: d3.zoomIdentity.translate(width / 2, top + room / 2).scale(scale).translate(-cx, -cy) };
+    return { scale, transform: d3.zoomIdentity.translate(usable / 2, top + room / 2).scale(scale).translate(-cx, -cy) };
+  };
+  /** The pan that brings a node out from under the details panel (or in from the left edge); null when it shows. */
+  const revealShift = (t, n) => {
+    if (!n) return null;
+    const x = t.applyX(n.x), left = SIDE_MARGIN * 2, right = width - detailsInset() - SIDE_MARGIN * 2;
+    if (x >= left && x <= right) return null;
+    return t.translate(((x > right ? right : left) - x) / t.k, 0);
   };
   const dismissHint = () => {
     if (state.hintDone) return;
@@ -2341,7 +2562,7 @@ function drawGraph() {
     const nodeLayer = root.append("g").attr("class", "nodes");
 
     const zoom = d3.zoom().extent([[0, 0], [width, height]]).scaleExtent([0.1, 4]).on("zoom", (e) => {
-      if (e.sourceEvent) dismissHint();                    // the user's own pan or zoom, not a fit
+      if (e.sourceEvent) { dismissHint(); touched = true; }   // the user's own pan or zoom, not a fit
       root.attr("transform", e.transform);
       el.style.setProperty("--label-scale", String(labelScale(e.transform.k)));
       el.style.setProperty("--label-scale-all", String(Math.max(1, 1 / e.transform.k)));
@@ -2526,15 +2747,18 @@ function drawGraph() {
       if (ms && !calm()) svg.transition().duration(ms).ease(d3.easeExpOut).call(zoom.transform, transform);
       else svg.call(zoom.transform, transform);
     };
-    const fit = (animate) => camera(fitTransform().transform, animate ? 420 : 0);
-    const zoomBy = (k) => (calm() ? svg.call(zoom.scaleBy, k) : svg.transition().duration(220).ease(d3.easeExpOut).call(zoom.scaleBy, k));
+    const fit = (animate) => { touched = false; camera(fitTransform().transform, animate ? 420 : 0); };
+    const zoomBy = (k) => { touched = true; return calm() ? svg.call(zoom.scaleBy, k) : svg.transition().duration(220).ease(d3.easeExpOut).call(zoom.scaleBy, k); };
     const zoomTo = (ids) => {
+      touched = true;
       const ns = ids.map((id) => byId.get(id)).filter(Boolean);
+      const usable = width - detailsInset();
       const x0 = Math.min(...ns.map((n) => n.x)) - 60, x1 = Math.max(...ns.map((n) => n.x)) + 60;
       const y0 = Math.min(...ns.map((n) => n.y)) - 40, y1 = Math.max(...ns.map((n) => n.y)) + 60;
-      const k = Math.min(2.2, 0.9 / Math.max((x1 - x0) / width, (y1 - y0) / room));
-      camera(d3.zoomIdentity.translate(width / 2, top + room / 2).scale(k).translate(-(x0 + x1) / 2, -(y0 + y1) / 2), 420);
+      const k = Math.min(2.2, 0.9 / Math.max((x1 - x0) / usable, (y1 - y0) / room));
+      camera(d3.zoomIdentity.translate(usable / 2, top + room / 2).scale(k).translate(-(x0 + x1) / 2, -(y0 + y1) / 2), 420);
     };
+    const reveal = (id) => { const t = revealShift(d3.zoomTransform(el), byId.get(id)); if (t) camera(t, 300); };
 
     // ── the morph: final positions are known; the scene glides there from where it was ──
     const finish = () => {
@@ -2570,7 +2794,8 @@ function drawGraph() {
     }
 
     graphView = {
-      key: sceneKey, layoutKey, width, height, node, byId, nodes, links, related, highlight, fit, zoomBy, playTrails, collapsed,
+      key: sceneKey, layoutKey, width, height, node, byId, nodes, links, related, highlight, fit, zoomBy, playTrails, collapsed, reveal,
+      touched: () => touched,
       alive: () => root.node().isConnected && !el.hidden,
       relabel: () => {},                                   // the selected node's name shows by CSS; nothing to place again
       stop: () => {
@@ -2689,7 +2914,7 @@ function drawGraph() {
     };
     const request = () => { if (!frame) frame = requestAnimationFrame(draw); };
     const zoom = d3.zoom().scaleExtent([0.1, 4]).on("zoom", (e) => {
-      if (e.sourceEvent) dismissHint();
+      if (e.sourceEvent) { dismissHint(); touched = true; }
       transform = e.transform;
       request();
     });
@@ -2747,15 +2972,18 @@ function drawGraph() {
       if (ms && !calm()) selection.transition().duration(ms).ease(d3.easeExpOut).call(zoom.transform, t);
       else selection.call(zoom.transform, t);
     };
-    const fit = (animate) => camera(fitTransform().transform, animate ? 420 : 0);
-    const zoomBy = (k) => (calm() ? selection.call(zoom.scaleBy, k) : selection.transition().duration(220).ease(d3.easeExpOut).call(zoom.scaleBy, k));
+    const fit = (animate) => { touched = false; camera(fitTransform().transform, animate ? 420 : 0); };
+    const zoomBy = (k) => { touched = true; return calm() ? selection.call(zoom.scaleBy, k) : selection.transition().duration(220).ease(d3.easeExpOut).call(zoom.scaleBy, k); };
     const zoomTo = (ids) => {
+      touched = true;
       const ns = ids.map((id) => byId.get(id)).filter(Boolean);
+      const usable = width - detailsInset();
       const x0 = Math.min(...ns.map((n) => n.x)) - 60, x1 = Math.max(...ns.map((n) => n.x)) + 60;
       const y0 = Math.min(...ns.map((n) => n.y)) - 40, y1 = Math.max(...ns.map((n) => n.y)) + 60;
-      const k = Math.min(2.2, 0.9 / Math.max((x1 - x0) / width, (y1 - y0) / room));
-      camera(d3.zoomIdentity.translate(width / 2, top + room / 2).scale(k).translate(-(x0 + x1) / 2, -(y0 + y1) / 2), 420);
+      const k = Math.min(2.2, 0.9 / Math.max((x1 - x0) / usable, (y1 - y0) / room));
+      camera(d3.zoomIdentity.translate(usable / 2, top + room / 2).scale(k).translate(-(x0 + x1) / 2, -(y0 + y1) / 2), 420);
     };
+    const reveal = (id) => { const t = revealShift(transform, byId.get(id)); if (t) camera(t, 300); };
     camera(target.transform, 0);
     draw();
     canvas.classList.add("drawn");
@@ -2767,7 +2995,8 @@ function drawGraph() {
     };
     const stub = { classed: () => { request(); return stub; }, attr: () => stub, filter: () => stub, style: () => stub, node: () => null, each: () => stub };
     graphView = {
-      key: sceneKey, layoutKey, width, height, node: stub, byId, nodes, links, related, fit, zoomBy, collapsed,
+      key: sceneKey, layoutKey, width, height, node: stub, byId, nodes, links, related, fit, zoomBy, collapsed, reveal,
+      touched: () => touched,
       highlight: (id) => { hover = id ?? null; request(); },
       playTrails: () => {},
       alive: () => !canvas.hidden && canvas.isConnected,
@@ -3100,44 +3329,92 @@ function kindWord(kind) {
   return { function: "Function", method: "Method", class: "Class", file: "Module", module: "Module", template: "Template", config: "Config" }[kind] || "Symbol";
 }
 
+const KIND_ICONS = { class: "box", file: "fileCode", module: "fileCode", template: "fileCode", config: "fileCode" };
+let detailsToken = 0;
+
+/**
+ * The selected node's details: a panel that slides in over the graph's right edge (a bottom sheet on a
+ * phone). No node: the panel closes. It fills on the next frame after it opens, so the polite live
+ * region is on screen before its words change and screen readers read the new node.
+ */
 function renderNodePanel(n, source = null) {
   const panel = $("#node-panel");
+  const body = $("#node-panel-body");
+  const token = ++detailsToken;
   if (!n) {
-    panel.replaceChildren(el("div", { class: "node-empty" }, el("h2", { class: "card-title", text: "Selected node" }),
-      el("p", { text: state.graph ? "Select a node in the graph, or a source under an answer, to see what it is, who calls it, and its code."
-        : "The repository's graph is loading." })));
+    if (panel.hidden) return;
+    panel.hidden = true;
+    body.replaceChildren();
+    detailsChanged(null);
     return;
   }
-  const { callers, calls } = callCounts(n);
-  const sid = state.sids.get(n.id);
-  const lines = n.end_line && n.start_line ? n.end_line - n.start_line + 1 : null;
-  const language = n.language || languageOfPath(n.file);
-  const url = n.start_line && n.end_line ? githubUrl(state.demo, n.file, n.start_line, n.end_line) : null;
-  const preview = el("div", { class: "code-view short", tabindex: "0", role: "region", "aria-label": "Code preview" }, codeSkeleton());
-  const nodeTile = (label, value, text = false) => el("div", { class: "node-tile" }, el("span", { class: "label", text: label }),
-    el("span", { class: `value${text ? " text" : ""}` }, value));
-  const name = n.label || n.name || n.file || "";
-  const where = formatLocation(n);
-  fill(panel,
-    el("div", { class: "node-head" },
-      el("span", { class: "kind", text: kindWord(n.kind) }),
-      el("h2", {}, sid ? el("span", { class: state.cited?.has(n.id) ? "sid cited" : "sid", text: `S${sid}` }) : null,
-        el("span", { title: name, text: middleTruncateName(name, 34) })),
-      where ? el("span", { class: "where", title: where, text: formatLocation({ ...n, file: middleTruncate(n.file, 40) }) }) : null,
-      statePill(n)),
-    el("div", { class: "node-tiles" },
-      nodeTile("Called by", callers.toLocaleString()),
-      nodeTile("Calls", calls.toLocaleString()),
-      nodeTile("Language", language ? [dot(null, languageKey(language)), el("span", { text: LANGUAGE_LABELS[language] || language })] : el("span", { text: "unknown" }), true),
-      lines ? nodeTile("Lines", lines.toLocaleString()) : null),
-    el("div", { class: "node-preview" }, el("h3", { text: "Code" }), preview),
-    el("div", { class: "node-actions" },
-      el("button", { type: "button", class: "primary small", text: "Ask about this", onclick: () => askAbout(n) }),
-      el("button", { type: "button", class: "secondary small", text: "Open code", onclick: () => openFocus(n) })),
-    el("div", { class: "node-links" },
-      sid && state.answerTurn ? el("button", { type: "button", class: "link-button", text: `Show S${sid} in the answer`, onclick: () => openSource(state.answerTurn, sid) }) : null,
-      url ? el("a", { href: url, target: "_blank", rel: "noopener", text: "Open on GitHub" }) : null));
-  renderPreview(preview, n, source);
+  const opening = panel.hidden;
+  $("#node-panel-kind").textContent = kindWord(n.kind);
+  panel.hidden = false;
+  const paint = () => {
+    if (token !== detailsToken) return;
+    const { callers, calls } = callCounts(n);
+    const sid = state.sids.get(n.id);
+    const lines = n.end_line && n.start_line ? n.end_line - n.start_line + 1 : null;
+    const language = n.language || languageOfPath(n.file);
+    const url = n.start_line && n.end_line ? githubUrl(state.demo, n.file, n.start_line, n.end_line) : null;
+    const preview = el("div", { class: "code-view short", tabindex: "0", role: "region", "aria-label": "Code preview" }, codeSkeleton());
+    const row = (label, ...value) => el("div", {}, el("dt", { text: label }), el("dd", {}, ...value));
+    const name = n.label || n.name || n.file || "";
+    const where = formatLocation(n);
+    fill(body,
+      el("div", { class: "node-head" },
+        el("span", { class: "info-tile" }, icon(KIND_ICONS[n.kind] || "squareFunction")),
+        el("h3", {}, sid ? el("span", { class: state.cited?.has(n.id) ? "sid cited" : "sid", text: `S${sid}` }) : null,
+          el("span", { title: name, text: middleTruncateName(name, 34) })),
+        where ? el("span", { class: "where", title: where, text: formatLocation({ ...n, file: middleTruncate(n.file, 40) }) }) : null,
+        statePill(n)),
+      el("dl", { class: "info-rows" },
+        row("Called by", callers.toLocaleString()),
+        row("Calls", calls.toLocaleString()),
+        row("Language", language ? el("span", { class: "lang" }, dot(null, languageKey(language)), LANGUAGE_LABELS[language] || language) : "unknown"),
+        lines ? row("Lines", lines.toLocaleString()) : null),
+      el("div", { class: "node-preview" }, el("h4", { text: "Code" }), preview),
+      el("div", { class: "node-actions" },
+        el("button", { type: "button", class: "primary small", text: "Ask about this", onclick: () => askAbout(n) }),
+        el("button", { type: "button", class: "secondary small", text: "Open code", onclick: () => openFocus(n) })),
+      el("div", { class: "node-links" },
+        sid && state.answerTurn ? el("button", { type: "button", class: "link-button", text: `Show S${sid} in the answer`, onclick: () => openSource(state.answerTurn, sid) }) : null,
+        url ? el("a", { href: url, target: "_blank", rel: "noopener", text: "Open on GitHub" }) : null));
+    renderPreview(preview, n, source);
+  };
+  if (opening) {
+    body.replaceChildren();
+    requestAnimationFrame(paint);
+    detailsChanged(n.id);
+  } else paint();
+}
+
+/** Close the details panel: the selection clears (as selecting nothing always did) and focus goes back to the node. */
+function closeDetails() {
+  const id = state.selected;
+  selectNode(null);
+  focusGraphNode(id);
+}
+
+/** Keyboard focus on a node of the graph on screen (the canvas itself for a big graph). */
+function focusGraphNode(id) {
+  const canvas = $("#graph-canvas");
+  if (!canvas.hidden) { canvas.focus(); return; }
+  if (!graphView) return;
+  const datum = id === null || id === undefined ? null : graphView.byId.get(id);
+  if (datum) { focusNode(datum, true); return; }
+  graphView.node.filter(function roving() { return this.tabIndex === 0; }).node()?.focus();
+}
+
+/**
+ * The details panel covers the graph's right edge: an untouched camera fits the graph into what is left
+ * (and back to the whole width when it closes); a camera the visitor moved only pans the node into view.
+ */
+function detailsChanged(id) {
+  if (!graphView?.alive()) return;
+  if (!graphView.touched()) graphView.fit(true);
+  else if (id !== null) graphView.reveal(id);
 }
 
 /** The node's own lines (a source's code if we have it, else a slice of the file). */
@@ -3169,7 +3446,7 @@ function paintLines(view, lines, start, path, { max = Infinity } = {}) {
 function askAbout(n) {
   $("#question").value = n.kind === "module" || n.kind === "file" ? `What does \`${n.file}\` do and what depends on it?` : `What does \`${n.label || n.name}\` do and who calls it?`;
   autosize();
-  if (isNarrow()) setView("ask");
+  showAsk();
   $("#question").focus();
 }
 
@@ -3548,6 +3825,11 @@ const ICONS = {
   coffee: '<path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/>',
   cpu: '<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>',
   globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  squareFunction: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><path d="M9 17c2 0 2.8-1 2.8-2.8V10c0-2 1-3.3 3.2-3"/><path d="M9 11.2h5.7"/>',
+  box: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+  fileCode: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>',
+  externalLink: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
 };
 // the icon tile names the kind of code a repo mostly is: scripts, braces, the JVM, the metal, the web
 const LANGUAGE_ICONS = { python: "terminal", javascript: "braces", typescript: "braces", java: "coffee", kotlin: "coffee",
@@ -3888,7 +4170,7 @@ function setupHome() {
 }
 
 function focusQuestion() {
-  if (isNarrow()) setView("ask");
+  showAsk();
   $("#question").focus();
 }
 
@@ -3956,10 +4238,11 @@ async function start() {
   setupFocus();
   setupRepos();
   setupHome();
+  setupRepoWidget();
+  setupGraphControls();
   const openAddRepo = setupAddRepo();
   state.openAddRepo = openAddRepo;
-  renderRepoHead(null);
-  renderTiles(null);
+  renderRepoWidget(null);
   renderNodePanel(null);
   state.userRepos = currentUser() ? await loadUserRepos() : [];   // your repositories need you signed in
   syncJobs();                                                       // indexing jobs, from the server
@@ -3993,13 +4276,13 @@ async function start() {
     const typing = e.target.closest?.("input, textarea, select, [contenteditable]");
     if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
-      if (isNarrow()) setView("ask");
+      showAsk();
       $("#question").focus();
     }
   });
   $(".skip-link").addEventListener("click", (e) => {
     e.preventDefault();
-    if (isNarrow()) setView("ask");
+    showAsk();
     $("#question").focus();
   });
   $("#question").addEventListener("input", autosize);
@@ -4017,7 +4300,7 @@ async function start() {
     const s = state.sources.find((x) => x.chunk_id === Number(row.dataset.chunk));
     selectNode(Number(row.dataset.chunk), { open: true, source: s });
   });
-  // the canvas changes size with the window and with the tray: lay out and fit again, at most every
+  // the canvas changes size with the window and the view (Ask beside it or not): lay out and fit again, at most every
   // 150 ms, never for changes under 2 px, and never for the size the graph on screen was drawn at
   // (so a fit can't set off another one)
   let resizeTimer, seen = { width: 0, height: 0 };

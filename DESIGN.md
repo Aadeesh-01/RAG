@@ -111,11 +111,23 @@ components:
     textColor: "{colors.ink}"
     rounded: "{rounded.card}"
     padding: "20px"
-  stat-tile:
+  stats-pill:
+    backgroundColor: "{colors.panel}"
+    textColor: "{colors.ink-2}"
+    rounded: "{rounded.pill}"
+    padding: "0 12px"
+    height: "32px"
+    typography: "{typography.measured}"
+  graph-float:
+    backgroundColor: "{colors.card}"
+    textColor: "{colors.ink-2}"
+    rounded: "{rounded.inner}"
+    padding: "4px"
+  details-panel:
     backgroundColor: "{colors.card-2}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.card}"
-    padding: "20px"
+    width: "20rem"
+    padding: "16px"
   question-bubble:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.primary-ink}"
@@ -190,7 +202,7 @@ A calm instrument panel for reading code: warm paper by day, near-black ink by n
 ### Surfaces
 - **Canvas** (`canvas`): the page ground, a warm off-white.
 - **Card** (`card`): the lightest card, for the chat, the graph viewer, the repos table and dialogs.
-- **Card 2** (`card-2`): a warmer tone one step down: stat tiles, the node panel, answer cards, the focus overlay's details.
+- **Card 2** (`card-2`): a warmer tone one step down: the stats popover's four numbers, the details panel (at 95%, frosted), answer cards, the focus overlay's details.
 - **Card 3** (`card-3`): the deepest tone: inputs, code blocks, the graph ground, chart tracks.
 - Cards never carry a border. A card on a card is allowed only when the inner one is a deeper tone (code inside an answer, a tile inside the panel).
 
@@ -203,7 +215,7 @@ A calm instrument panel for reading code: warm paper by day, near-black ink by n
 - **Readout Teal** (`accent`, `accent-soft`): what the system found. Citation chips (soft at rest, full when cited), the hop-0 node, the active path, the cited lines in code, the selected row; on Home, the repo count in the status strip, the "update available" and new-commit lines on a card, the sparkline, and the focus ring of a card or row. Never a button fill. Paper: `oklch(48% 0.08 200)` (#076b6f), 5.6:1 on the canvas, 4.9:1 on card-3, white on it 6:1. Ink: `#0ab1ba`, 7.5:1 on the canvas.
 
 ### Hop distance
-- `hop-0` is the accent; `hop-1`, `hop-2`, `hop-3` step away from it in the same teal hue (lighter on paper, darker on ink) as the code gets further from a direct match; `hop-none` is a neighbour that never reached the model. The graph's nodes, the vertical scale beside the graph and the legend all use these four steps, so distance reads the same everywhere.
+- `hop-0` is the accent; `hop-1`, `hop-2`, `hop-3` step away from it in the same teal hue (lighter on paper, darker on ink) as the code gets further from a direct match; `hop-none` is a neighbour that never reached the model. The graph's nodes, the Hops key in the graph's bottom-left corner and the legend all use these four steps, so distance reads the same everywhere.
 
 ### Categories
 Small dots, always beside a word: cited (accent), retrieved (hop-2), calls and inherits (grey), bridge (`cat-bridge`, magenta: the one edge that crosses a language), and one dot per language (`lang-python` green, `lang-javascript` yellow, `lang-typescript` indigo, `lang-java` brown, `lang-kotlin` purple, `lang-c` grey, `lang-cpp` pink, `lang-go` blue (moved off cyan so it never reads as the teal accent), `lang-rust` orange, `lang-html` red, `lang-config` grey). They are identity marks, not decoration: a dot appears only where its word does.
@@ -225,12 +237,12 @@ Ink, taken from Gridline's dashboard (`dashboard.css`, `.dark`): a neutral (chro
 
 ### Hierarchy
 - **Hero** (500, clamp 2.4 to 4.25rem, 1.02, -0.03em): the home page's two-line headline.
-- **Display** (500, 1.875rem): the repository name at the top of the app; the sign-in title.
-- **Stat** (500, 2rem, tabular): the big number in a stat tile.
+- **Display** (500, 1.875rem): Home's welcome; the sign-in title.
+- **Stat** (500 mono, 1.25rem, tabular): the numbers in the stats popover.
 - **Section** (500, 1.5rem): dialog titles, the repos page title.
 - **Title** (500, 1rem): card headings and the selected node's name.
 - **Body** (400, 1rem, 1.6): answers, at most 66ch per line.
-- **Label** (500, 0.875rem, sentence case): pills, column headings, tile labels, meta.
+- **Label** (500, 0.875rem, sentence case): pills, column headings, stat labels, meta.
 - **Measured** (400 or 500, 0.875rem): everything the mono carries; code at 0.8125rem.
 
 ### Named Rules
@@ -250,14 +262,15 @@ Three pages on one canvas.
 - The search (Ctrl K, or ⌘K on a Mac, only while Home is on screen) filters repo cards by name, description and languages, and recent questions by text and repo; a section with no match shows a muted 12rem box saying so.
 - A user with no repos and no questions sees one centred panel ("Add your first repository", the primary pill) and the demos.
 
-**App (`/app`)** at 1280px and above:
-- Top bar: the wordmark; a dark pill nav (Overview · Ask · Graph · Repos); a repo switcher with a search box (Demos / Your repos); Saved, Settings and the avatar.
-- A row of four stat tiles: Files, Functions, Bridges, Questions asked. A big number, a small subtitle, and a mini bar chart (files per language, functions per package, bridges per mechanism, questions per day).
-- Three columns. Left: the Ask panel as a chat (questions as black bubbles on the right, answers as cards with citations and "Also retrieved"; suggestion chips above a pill input with a black send button). Centre: the graph viewer with an icon toolbar on top, the last four answers' subgraphs as thumbnails down the left edge, a vertical hop-distance scale on the right edge, and an "Unconnected (n)" tray for isolated nodes. Right: the selected node's panel (name, file:line, a state pill, four tiles for Called by / Calls / Language / Lines, a code preview, "Ask about this" in black and "Open code" in grey).
+**App (`/app`)**, the workspace, is graph-first, after Gridline's map page. Nothing about the repo sits above the graph:
+- Top bar: the wordmark; a dark pill nav (Home · Overview · Ask · Graph · Repos); the repo switcher with a search box (Demos / Your repos) and, beside it, the stats pill; Saved, Settings and the avatar.
+- Under the bar the workspace fills the viewport (the page itself never scrolls; the chat and the panels scroll inside). From 960px: the Ask panel on the left at 25% (320 to 420px), the graph in the rest, both full height (at 1440px the graph is 72% of the width). The Graph tab hides Ask and gives the graph the whole width. The Ask panel is the chat: questions as black bubbles on the right, answers as cards with citations and "Also retrieved", suggestion chips above a pill input with a black send button.
+- The graph's controls float on it, never in bars around it: **Filters** top left (opens the key and the relation filters as a floating panel), the graph's caption under it ("Graph · 17 modules, collapsed", the counts in mono), the last answers' subgraphs as a slim strip top right, the **Hops** key bottom left, the **Unconnected (n)** tray as a chip bottom centre that opens upwards, and the zoom stack bottom right (+, −, fit, then the rings layout and the full-graph toggle).
+- Selecting a node slides the **details panel** in over the graph's right edge; the zoom stack and the strip step left of it, and an untouched camera refits the graph into what is left.
 - Repos is a page of its own: filter pills (All / Indexed / Indexing / Failed / Update available), a search box, "+ Add repo" in black, and a table (repo with a Private badge, language dots, version, indexed date, a progress bar while indexing, a status pill, a row menu with Open / Re-index / Remove). Demos are a second, smaller table.
 - Clicking a node or a source opens the focus overlay: a centred card over the blurred, dimmed app, with the enlarged subgraph on the left and the details on the right (metadata, the file with the cited lines highlighted, and every edge's evidence, bridges included). Esc or a click outside closes it; focus stays inside while it is open.
 
-Under 1280px the node panel moves below the graph. At 390px everything is one column and the pill nav switches sections; the focus overlay fills the screen.
+Under 960px Ask and the graph are separate views and the pill nav switches them (Overview and Graph show the graph, Ask the chat), each filling the screen under the bar; where the bar can't fit the stats pill beside the switcher's full name, the pill folds into an info icon (a warn dot when there are new commits). Under 768px the filters and the details open as bottom sheets, and the strip of answers is left out. The focus overlay fills the screen on a phone.
 
 Spacing follows 2, 4, 8, 12, 16, 24, 40, 64px. Cards pad 20px (16px on phones) and sit 16px apart; controls are 40px tall (32px for small pills) with a 44px hit area.
 
@@ -275,15 +288,19 @@ Cards 18px (16px on phones), inner cards 12px, code 10px, every control, chip, p
 - **Primary:** black pill, 40px, 20px side padding, label weight. One per view: Send, Ask about this, + Add repo, Try with psf/requests, Continue with GitHub.
 - **Secondary:** warm-grey pill, same size: Open code, Sign in with GitHub, dialog secondaries.
 - **Filter pill:** 32px, card-2 fill, black when active.
-- **Icon button:** 32px round, transparent until hover, 44px hit area; the graph toolbar, Saved, Settings.
+- **Icon button:** 32px round, transparent until hover, 44px hit area; the zoom stack, Saved, Settings, the close buttons.
 - **Link button:** underlined text in ink-2: Copy answer, Save, Dismiss.
 - **States:** hover deepens the fill one notch; focus is a 2px ring offset 2px, instant; pressed drops 1px; disabled is 50% with a not-allowed cursor; loading shows a skeleton, never a spinner.
 
 ### Pill nav
 A dark pill (ink) holding four text buttons; the active one is a lighter pill inside it. On a phone it is the only navigation.
 
-### Stat tile
-Card-2, 18px radius. Label (sentence case), the big number in Stat type, a muted subtitle, and a mini bar chart: thin bars with 4px rounded tops on a card-3 track, one series, the current bar in the accent. Hover names each bar.
+### Stats pill and its popover
+One 32px pill in the `panel` fill beside the repo switcher, mono 12px, segments split by 2px rules in the canvas colour: "17 files | 454 fn | 0 bridges | 5 asked" (the numbers in ink, the words muted; a pulsing block while a number is still counting). When one of your repos has new commits on its branch a last segment, "New commits ↑", in `warn-ink` on `warn-soft`, runs Update to latest; while that job (or a rebuild) runs it reads "Indexing 42%". Hidden on Home and the Repos page.
+The rest of the pill opens a popover in the top layer (card, 18px radius, the strongest shadow, a hairline): a 40px icon tile, the full name linking to the commit on GitHub, the description; mono rows for Commit, Indexed, Version and Languages (with dots); the four numbers as small card-2 cells, each with its note ("2 languages", "82 classes, 5 packages", "HTTP", "none yet") and a mini bar chart (thin bars with rounded tops on a card-3 track, the current bar in the accent, hover names each bar); the new-commits line; then Update to latest, Rebuild index and Re-index with a newer version as grey pills. Esc, a click outside or the close button closes it and focus goes back to the pill.
+
+### Floating graph controls
+A frosted surface (card at 95% on paper, card-2 at 95% on ink, a 12px backdrop blur), a hairline and a soft shadow, so they read over nodes and edges. Filters is a pill button with a sliders icon and, when relations are switched off, a warn count ("1 off"). Its panel (16rem, 12px radius) lists the key as tinted rows (Cited, Also retrieved, Neighbour, Calls, Inherits, Path to a source, bridges when there are any) and, under a hairline, **Show**: the relation pills (Direct match, Called, Caller, Base class, Subclass, Member) of the answer on screen. The Hops key is a column of 10px swatches with their mono labels. The zoom stack is a column of round icon buttons with a hairline before the layout toggles.
 
 ### Chat
 A question is a black bubble aligned right, at most 86% wide, 18px radius with a 6px corner at the tail. An answer is a card-2 card aligned left holding the prose with inline citation chips, a meta line (model, time, Copy, Save), the cited source rows, and "Also retrieved (n)" folded. Suggestion chips are grey pills above the input; the input is a 48px pill with a round black send button inside it.
@@ -291,8 +308,8 @@ A question is a black bubble aligned right, at most 86% wide, 18px radius with a
 ### Source row
 Id chip, name, language dot, `file:start-end` in mono (shortened in the middle, the file name kept), and the relation word when the source was reached through the graph. The row is a button: it selects the node, opens its panel and the focus overlay. The row the graph points at is tinted accent-soft.
 
-### Node panel
-Card-2. Name in Title type, `file:line` in mono, a state pill (Cited / Retrieved / Neighbour / Selected), four small tiles (Called by, Calls, Language with its dot, Lines), the node's own code in a card-3 block, then the two pills. Empty state: "Select a node or a source to see it here."
+### Details panel
+Gridline's details: 20rem, full graph height, over the graph's right edge, card-2 at 95% on paper (card on ink) with a backdrop blur and a hairline on its left; it slides in (not under reduced motion). A header row ("Details", the kind in mono, a close button), then a 40px icon tile for the kind, the name in mono Title type, `file:line` muted, a state pill, mono rows for Called by, Calls, Language and Lines, the node's own code in a card-3 block, then "Ask about this" in black and "Open code" in grey. Closing it (the button or Esc) clears the selection and puts focus back on the node. On a phone it is a bottom sheet.
 
 ### Focus overlay
 A centred card (up to 76rem wide, full screen on a phone) over the dimmed, blurred app. Left: the subgraph around the node, enlarged, with its edges labelled. Right: metadata, the file with the cited lines highlighted, and the evidence for every edge ("HTTP POST /api/repos ← app.js:412"). Close with Esc, the close button or a click outside.
@@ -333,6 +350,7 @@ Card-3 ground, 10px radius, real line numbers in a gutter copying leaves out; th
 - **Do** use the hop colours for nodes and the scale, and the category dots beside their words, in both colourways.
 - **Do** keep one black pill per view and make everything else a grey pill or text.
 - **Do** keep every control reachable and visibly focused from the keyboard, including graph nodes and table menus.
+- **Do** float the graph's controls on the graph; give the graph the space, not toolbars and headers.
 - **Do** disable the blur and zoom transitions under prefers-reduced-motion.
 
 ### Don't:
