@@ -184,6 +184,23 @@
     <!-- ── the repos page ──────────────────────────────────────────────── -->
     <!-- ── home: the signed-in user's dashboard (GET /api/home) ─────────── -->
     <section id="view-home" class="home-page" aria-label="Home" hidden>
+      <header class="home-head">
+        <div class="home-head-text">
+          <h1 id="home-title" class="home-h1">Welcome back</h1>
+          <p class="home-date">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01"/></svg>
+            <time id="home-date"></time>
+          </p>
+          <p id="home-strip" class="home-strip" hidden></p>
+        </div>
+        <div id="home-search-box" class="home-search" role="search" hidden>
+          <label for="home-search" class="visually-hidden">Search your repos and questions</label>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="home-search" type="search" placeholder="Search your repos and questions…" autocomplete="off" spellcheck="false"
+                 aria-keyshortcuts="Control+K" data-gramm="false" data-enable-grammarly="false">
+          <kbd id="home-kbd" aria-hidden="true">Ctrl K</kbd>
+        </div>
+      </header>
       <div id="home" class="home" aria-live="polite"></div>
     </section>
 

@@ -1,5 +1,6 @@
 /* coderag tokens: every colour, size, space, type and motion value lives here.
-   Two colourways: warm paper (light, the default) and graphite (dark), swapped on html[data-mode].
+   Two colourways: warm paper (light, the default) and ink (dark, Gridline's neutral near-black), swapped on html[data-mode].
+   One accent in both: Readout Teal.
    The home and sign-in pages share them: one world, one set of tokens. */
 
 :root {
@@ -33,9 +34,14 @@
   --gutter-digits: 5.5ch; --gutter-digits-s: 4ch; --gutter-digits-xs: 3.5ch; --gutter-gap: 1.5ch; --sid-col: 2.75rem;
   --thumb-w: 64px; --thumb-h: 48px; --scale-w: 14px; --tile-chart-h: 28px; --bubble-max: 86%;
   --fade: 32px; --scrollbar: 10px; --scrollbar-pad: 3px;
+  /* Home (Gridline's dashboard): page width, icon tiles, the status strip, the search field */
+  --home-width: 96rem; --home-top: 48px; --home-card-gap: 44px; --home-empty-h: 12rem;
+  --icon-tile: 40px; --icon-tile-l: 56px; --icon-m: 20px; --icon-l: 24px; --icon-xl: 28px; --icon-stroke: 1.6;
+  --strip-h: 26px; --strip-rule: 2px; --search-h: 44px; --search-w: 28rem; --spark-w: 84px; --spark-h: 20px;
 
   /* shape: cards are soft, controls are pills */
   --radius-card: 18px; --radius-inner: 12px; --radius-control: 999px; --radius-pill: 999px; --radius-chip: 999px; --radius-code: 10px; --radius-small: 6px; --radius-round: 50%;
+  --radius-tile: 8px;
 
   /* motion */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1); --ease: var(--ease-out);
@@ -56,11 +62,14 @@
   --color-rule: oklch(89% 0.01 82); --color-rule-2: oklch(78% 0.012 80);
   --color-primary: var(--color-ink); --color-primary-ink: oklch(98.5% 0.004 90); --color-primary-hover: oklch(27% 0.012 60);
   --color-secondary: oklch(90.5% 0.012 80); --color-secondary-hover: oklch(87% 0.014 80); --color-secondary-ink: var(--color-ink);
-  --color-accent: oklch(50% 0.16 252); --color-accent-ink: oklch(98.5% 0.004 250); --color-accent-soft: oklch(93% 0.035 250); --color-accent-hover: oklch(44% 0.15 252);
+  /* Readout Teal: 5.6:1 on the canvas, 4.9:1 on card-3; white on it 6:1 */
+  --color-accent: oklch(48% 0.08 200); --color-accent-ink: oklch(98.5% 0.004 90); --color-accent-soft: oklch(93% 0.03 200); --color-accent-hover: oklch(42% 0.068 200);
   --color-focus: var(--color-ink);
   --color-ok: oklch(47% 0.13 150); --color-ok-soft: oklch(92% 0.06 150);
   --color-bad: oklch(50% 0.17 25); --color-bad-soft: oklch(93% 0.035 25);
   --color-warn: oklch(55% 0.14 70); --color-warn-soft: oklch(93% 0.05 80);
+  --color-warn-ink: oklch(48% 0.105 70);          /* warn as small text: 5.7:1 on card-2 (warn itself is 4.2:1) */
+  --color-panel: var(--color-card-2); --color-panel-hover: var(--color-card-3);   /* Home's cards: one step below the canvas */
   --color-error: var(--color-bad); --color-success: var(--color-ok);
   --color-string: oklch(45% 0.1 150);
   --color-selection: var(--color-accent-soft);
@@ -73,7 +82,7 @@
   --shadow-pop: 0 4px 12px oklch(20% 0.02 60 / 0.06), 0 24px 48px -16px oklch(20% 0.02 60 / 0.18);
 
   /* hop distance: how far from a direct match the code was reached (also the node colours) */
-  --hop-0: var(--color-accent); --hop-1: oklch(60% 0.12 252); --hop-2: oklch(70% 0.085 252); --hop-3: oklch(80% 0.05 252);
+  --hop-0: var(--color-accent); --hop-1: oklch(60% 0.085 200); --hop-2: oklch(70% 0.065 200); --hop-3: oklch(80% 0.045 200);
   --hop-none: oklch(72% 0.012 80);                /* a neighbour that never reached the model */
   --hop-ink: var(--color-accent-ink);
 
@@ -82,41 +91,46 @@
   --cat-bridge: oklch(56% 0.2 335);
   --lang-python: oklch(55% 0.12 165); --lang-javascript: oklch(70% 0.14 88); --lang-typescript: oklch(50% 0.13 280);
   --lang-java: oklch(55% 0.11 55); --lang-kotlin: oklch(55% 0.16 305); --lang-c: oklch(50% 0.01 60); --lang-cpp: oklch(58% 0.18 350);
-  --lang-go: oklch(62% 0.12 215); --lang-rust: oklch(60% 0.13 40); --lang-html: oklch(58% 0.17 22); --lang-config: oklch(65% 0.012 60); --lang-other: oklch(65% 0.012 60);
+  /* Go moved from cyan (215) to blue (240) so its dot never reads as the teal accent */
+  --lang-go: oklch(55% 0.115 240); --lang-rust: oklch(60% 0.13 40); --lang-html: oklch(58% 0.17 22); --lang-config: oklch(65% 0.012 60); --lang-other: oklch(65% 0.012 60);
 }
 
-/* ── graphite (dark): the same layout as a token swap ─────────────────── */
+/* ── ink (dark): the same layout as a token swap. Values from Gridline's dashboard.css (.dark):
+   a neutral near-black canvas, slightly lighter panels, 10% white hairlines, one teal, emerald for ok ── */
 :root[data-mode="dark"] {
   color-scheme: dark;
-  --color-canvas: oklch(11.5% 0.006 250);
-  --color-card: oklch(17% 0.007 250);
-  --color-card-2: oklch(21% 0.008 250);
-  --color-card-3: oklch(13.5% 0.007 250);
-  --color-ink: oklch(95% 0.004 250); --color-ink-2: oklch(83% 0.006 250); --color-muted: oklch(70% 0.01 250);
-  --color-rule: oklch(27% 0.008 250); --color-rule-2: oklch(38% 0.01 250);
-  --color-primary: var(--color-ink); --color-primary-ink: oklch(14% 0.006 250); --color-primary-hover: oklch(86% 0.006 250);
-  --color-secondary: oklch(26% 0.009 250); --color-secondary-hover: oklch(31% 0.01 250); --color-secondary-ink: var(--color-ink);
-  --color-accent: oklch(75% 0.13 245); --color-accent-ink: oklch(14% 0.03 245); --color-accent-soft: oklch(29% 0.06 245); --color-accent-hover: oklch(81% 0.11 245);
+  --color-canvas: oklch(14.5% 0 0);               /* Gridline --background */
+  --color-card: oklch(20.5% 0 0);                 /* --card */
+  --color-card-2: oklch(26.9% 0 0);               /* --muted / --secondary */
+  --color-card-3: oklch(17.5% 0 0);               /* the deepest tone sits between canvas and card: code, the graph ground */
+  --color-ink: oklch(98.5% 0 0); --color-ink-2: oklch(87% 0 0); --color-muted: oklch(70.8% 0 0);
+  --color-rule: oklch(100% 0 0 / 0.1); --color-rule-2: oklch(100% 0 0 / 0.2);   /* --border, --input */
+  --color-primary: var(--color-ink); --color-primary-ink: oklch(14.5% 0 0); --color-primary-hover: oklch(87% 0 0);
+  --color-secondary: oklch(26.9% 0 0); --color-secondary-hover: oklch(32% 0 0); --color-secondary-ink: var(--color-ink);
+  /* #0ab1ba, Gridline --primary: 7.5:1 on the canvas, 5.8:1 on card-2; dark text on it 7.5:1 */
+  --color-accent: oklch(69.2% 0.117 201.3); --color-accent-ink: oklch(14.5% 0 0); --color-accent-soft: oklch(30% 0.05 200); --color-accent-hover: oklch(77% 0.11 200);
   --color-focus: var(--color-accent);
-  --color-ok: oklch(76% 0.15 150); --color-ok-soft: oklch(25% 0.04 150);
-  --color-bad: oklch(72% 0.17 25); --color-bad-soft: oklch(25% 0.04 25);
+  --color-ok: oklch(69.6% 0.149 162.5); --color-ok-soft: oklch(26% 0.045 162);   /* emerald-500 */
+  --color-bad: oklch(70.4% 0.191 22.216); --color-bad-soft: oklch(25% 0.04 25);   /* --destructive */
   --color-warn: oklch(80% 0.14 80); --color-warn-soft: oklch(27% 0.05 80);
+  --color-warn-ink: var(--color-warn);
+  --color-panel: color-mix(in oklab, var(--color-card) 60%, transparent); --color-panel-hover: var(--color-card);   /* bg-card/60 → bg-card */
   --color-string: oklch(78% 0.1 150);
   --color-selection: color-mix(in oklab, var(--color-accent) 30%, transparent);
-  --color-backdrop: oklch(5% 0.005 250 / 0.6);
-  --color-hull: oklch(95% 0.004 250 / 0.04);
+  --color-backdrop: oklch(5% 0 0 / 0.6);
+  --color-hull: oklch(100% 0 0 / 0.04);
   --color-retrieved-line: color-mix(in oklab, var(--color-accent-soft) 55%, transparent);
-  --color-code-inline: oklch(24% 0.009 250);
-  --color-bubble: oklch(95% 0.004 250); --color-bubble-ink: oklch(14% 0.006 250);
+  --color-code-inline: oklch(27% 0 0);
+  --color-bubble: oklch(98.5% 0 0); --color-bubble-ink: oklch(14.5% 0 0);
   --shadow-card: none;
   --shadow-pop: 0 24px 48px -16px oklch(0% 0 0 / 0.6);
-  --hop-0: var(--color-accent); --hop-1: oklch(64% 0.11 245); --hop-2: oklch(52% 0.085 245); --hop-3: oklch(42% 0.055 245);
-  --hop-none: oklch(40% 0.01 250);
-  --cat-calls: oklch(62% 0.01 250); --cat-inherits: oklch(62% 0.01 250);
+  --hop-0: var(--color-accent); --hop-1: oklch(60% 0.1 200); --hop-2: oklch(50% 0.08 200); --hop-3: oklch(41% 0.06 200);
+  --hop-none: oklch(40% 0 0);
+  --cat-calls: oklch(62% 0 0); --cat-inherits: oklch(62% 0 0);
   --cat-bridge: oklch(72% 0.19 335);
   --lang-python: oklch(72% 0.13 165); --lang-javascript: oklch(84% 0.15 92); --lang-typescript: oklch(72% 0.12 280);
-  --lang-java: oklch(74% 0.11 55); --lang-kotlin: oklch(74% 0.14 305); --lang-c: oklch(68% 0.01 250); --lang-cpp: oklch(74% 0.16 350);
-  --lang-go: oklch(76% 0.12 215); --lang-rust: oklch(76% 0.12 40); --lang-html: oklch(72% 0.16 22); --lang-config: oklch(60% 0.01 250); --lang-other: oklch(60% 0.01 250);
+  --lang-java: oklch(74% 0.11 55); --lang-kotlin: oklch(74% 0.14 305); --lang-c: oklch(68% 0 0); --lang-cpp: oklch(74% 0.16 350);
+  --lang-go: oklch(74% 0.11 240); --lang-rust: oklch(76% 0.12 40); --lang-html: oklch(72% 0.16 22); --lang-config: oklch(60% 0 0); --lang-other: oklch(60% 0 0);
 }
 
 @media (max-width: 40rem) {
