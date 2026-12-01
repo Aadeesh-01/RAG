@@ -387,6 +387,40 @@ export function timeAgo(iso, now = Date.now(), locale = undefined) {
   return "";
 }
 
+/** "Tue, 1 Dec 2026": the weekday, day, month and year, in that order, with the locale's names. */
+export function formatToday(now = new Date(), locale = undefined) {
+  const key = `day:${locale || ""}`;
+  if (!dateFormats.has(key)) dateFormats.set(key, new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", year: "numeric" }));
+  const part = Object.fromEntries(dateFormats.get(key).formatToParts(now).map((p) => [p.type, p.value]));
+  return `${part.weekday}, ${part.day} ${part.month} ${part.year}`;
+}
+
+/** The words of a search box: lower case, split on spaces ("" -> []). */
+export function searchTerms(query) {
+  return String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/** True when every term appears somewhere in the fields (strings, or arrays of them); no terms match all. */
+export function matchesTerms(terms, ...fields) {
+  if (!terms.length) return true;
+  const haystack = fields.flat(Infinity).filter((f) => f !== null && f !== undefined).join(" \u0000 ").toLowerCase();
+  return terms.every((t) => haystack.includes(t));
+}
+
+/**
+ * Home's search: which repo cards and recent questions match the query. A repo matches on its name,
+ * description and languages; a question on its text and its repo's name. Every word must appear
+ * (in any field), case-insensitive. `describe(repo)` gives the description to search (default
+ * repo.description). Returns the matching items, in their original order.
+ */
+export function filterHome(query, { repos = [], questions = [], describe = (r) => r.description } = {}) {
+  const terms = searchTerms(query);
+  return {
+    repos: repos.filter((r) => matchesTerms(terms, r.name, describe(r) || "", Object.keys(r.languages || {}))),
+    questions: questions.filter((q) => matchesTerms(terms, q.question, q.repo_name)),
+  };
+}
+
 /**
  * A large repository collapsed to its modules: one node per file, one link per pair of
  * files with a call, inheritance or bridge between them (counted). Ids are "m:<path>".

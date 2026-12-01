@@ -1,7 +1,7 @@
 import {
   SANITIZE_OPTIONS, answerLines, bridgeCounts, citedSources, createSSEParser, errorMessage, focusSubgraph, formatDate, formatLocation, hopLabel, middleTruncate,
   middleTruncateName, moduleGraph, normalizeCitations, plural, questionsPerDay, renderAnswer, repoOverview, repoStatus, suggestedQuestions,
-  viaLabel, initials, avatarSrc, safeHref, timeAgo,
+  viaLabel, initials, avatarSrc, safeHref, timeAgo, filterHome, formatToday, searchTerms,
 } from "./lib.js";
 import { currentUser, signIn, signOut } from "./auth.js";
 
@@ -3344,7 +3344,7 @@ function drawFocusGraph(n, edges) {
   draw(n, true);
   $("#focus-caption").textContent = edges.length > shown.length
     ? `${shown.length} of ${plural(edges.length, "edge")} shown. Bridges first, then the path to this answer.`
-    : edges.length ? `${plural(edges.length, "edge")}. Bridges are magenta; the answer's path is blue.` : "This node has no resolved edges.";
+    : edges.length ? `${plural(edges.length, "edge")}. Bridges are magenta; the answer's path is teal.` : "This node has no resolved edges.";
 }
 
 // ── the repos page ──────────────────────────────────────────────────────────
@@ -3527,154 +3527,364 @@ function renderRepos() {
 }
 
 // ── Home: the signed-in user's dashboard (GET /api/home, only their own data) ─
+// Laid out after Gridline's dashboard page: a header (greeting, date, status strip, search), then
+// sections with an icon title: Continue, Recents, Repositories, Demos. Names and questions are in
+// the sans; everything the system measured (dates, counts, shas, statuses) in the mono.
 const splitName = (name) => (String(name || "").includes("/") ? name.split("/", 2) : [null, name || ""]);
 const languagesOf = (r) => Object.entries(r.languages || {}).sort((a, b) => b[1] - a[1]);
 
+/** Lucide icons (ISC licence, lucide.dev): the children of a 24×24 SVG, stroked in currentColor. Static strings only. */
+const ICONS = {
+  arrowUpRight: '<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6h4.5"/>',
+  play: '<path d="M6 3l14 9-14 9V3z"/>',
+  folderGit: '<path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5"/><circle cx="13" cy="12" r="2"/><path d="M18 19c-2.8 0-5-2.2-5-5v8"/><circle cx="20" cy="19" r="2"/>',
+  flask: '<path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  code: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
+  braces: '<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>',
+  terminal: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
+  coffee: '<path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/>',
+  cpu: '<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+};
+// the icon tile names the kind of code a repo mostly is: scripts, braces, the JVM, the metal, the web
+const LANGUAGE_ICONS = { python: "terminal", javascript: "braces", typescript: "braces", java: "coffee", kotlin: "coffee",
+  c: "cpu", cpp: "cpu", go: "cpu", rust: "cpu", html: "globe" };
+
+function icon(name, cls = "") {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", `ico${cls ? ` ${cls}` : ""}`);
+  svg.innerHTML = ICONS[name] || ICONS.code;                 // a constant above, never data
+  return svg;
+}
+
+/** "· text": one line of a card's mono list; tone colours it (warn, accent, bad). */
+const bullet = (content, tone = null, attrs = {}) => el("li", { "data-tone": tone, ...attrs }, content);
+
+/** A section title, Gridline's SectionTitle: a 20px icon and a 14px label; `extra` sits at the right. */
+function sectionTitle(id, iconName, text, extra = null) {
+  return el("div", { class: "home-section-head" }, el("h2", { class: "home-title", id }, icon(iconName), text), extra);
+}
+
+const isEmptyHome = (d) => !d.repos.length && !d.recent_questions.length && ![...state.jobs.values()].some((j) => isActive(j.raw));
+const homeNote = (text) => el("p", { class: "home-note", text });
+
 async function renderHome() {
   const box = $("#home");
-  if (!state.home) box.replaceChildren(el("div", { class: "card home-loading" }, el("p", { class: "note", text: "Loading your Home…" })));
+  homeHead(state.home);
+  if (!state.home) fill(box, homeNote("Loading your Home…"));
   let data;
   try {
     data = await fetchJSON("/api/home");
   } catch {
-    if (!state.home) fill(box, el("div", { class: "card home-loading" }, el("p", { class: "note", text: "Couldn't load your Home page. Reload to try again." })));
+    if (!state.home) fill(box, homeNote("Couldn't load your Home page. Reload to try again."));
     return;
   }
   state.home = data;
   if (state.view !== "home") return;
-  const empty = !data.repos.length && !data.recent_questions.length && ![...state.jobs.values()].some((j) => isActive(j.raw));
-  fill(box, ...(empty ? homeEmpty() : [
-    el("div", { class: "home-top" }, homeContinue(data), homeRecent(data)),
-    homeRepos(),
-    homeActivity(data),
-    homeDemos(),
-  ]));
-  renderHomeRepos();
+  paintHome();
 }
 
+/** Draw Home from state.home (no fetch). */
+function paintHome() {
+  const data = state.home;
+  if (!data) return;
+  homeHead(data);
+  fill($("#home"), ...(isEmptyHome(data) ? homeEmpty() : [homeContinue(data), homeRecent(data), homeRepos(), homeDemos()]));
+  renderHomeRepos();
+  applyHomeFilter();
+}
+
+/** The header: greeting, today's date, the status strip, and the search (once there is something to search). */
+function homeHead(data) {
+  const user = currentUser();
+  const first = String(user?.name || user?.login || "").trim().split(/\s+/)[0];
+  const empty = data ? isEmptyHome(data) : false;
+  const hello = empty ? "Welcome" : "Welcome back";
+  $("#home-title").textContent = first ? `${hello}, ${first}` : hello;
+  const now = new Date(), when = $("#home-date");
+  when.textContent = formatToday(now);
+  when.dateTime = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const strip = $("#home-strip"), s = data?.stats;
+  strip.hidden = !s || empty;
+  if (s && !empty) {
+    const gap = () => el("span", { class: "visually-hidden", text: ", " });
+    fill(strip,
+      el("span", { class: "seg", "data-tone": "accent" }, el("i", { class: "seg-dot", "aria-hidden": "true" }), plural(s.repos, "repo")),
+      gap(),
+      el("span", { class: "seg", "data-tone": "ok", title: "Questions you asked in the last 7 days" }, plural(s.questions_week, "question"), el("span", { class: "seg-long", text: " this week" })),
+      gap(),
+      el("span", { class: "seg", title: "Edges that cross from one language to another, in all your repos" }, plural(s.bridges, "bridge")));
+  }
+  $("#home-search-box").hidden = !data || empty;
+}
+
+/** No repos and no questions yet: one way in (add a repo), and the demos. */
 function homeEmpty() {
-  const first = (currentUser()?.name || "").split(" ")[0];
   return [
-    el("section", { class: "card home-welcome", "aria-labelledby": "home-welcome-title" },
-      el("h1", { class: "section-title", id: "home-welcome-title", text: first ? `Welcome, ${first}` : "Welcome" }),
-      el("p", { class: "section-lead", text: "Add a GitHub repository and ask anything about its code. Every answer cites the lines it came from, and your questions are kept here." }),
-      el("button", { type: "button", class: "primary large", id: "home-add-first", text: "Add your first repo", onclick: () => state.openAddRepo?.() })),
+    el("section", { class: "home-section", "aria-labelledby": "home-welcome-title" },
+      el("div", { class: "home-empty home-welcome" },
+        el("span", { class: "home-empty-tile" }, icon("folderGit")),
+        el("h2", { class: "home-welcome-title", id: "home-welcome-title", text: "Add your first repository" }),
+        el("p", { class: "home-welcome-lead", text: "Add a GitHub repository and ask anything about its code. Every answer cites the lines it came from, and your questions are kept here." }),
+        el("button", { type: "button", class: "primary large", id: "home-add-first", text: "Add your first repo", onclick: () => state.openAddRepo?.() }))),
     homeDemos({ title: "Or explore a demo" }),
   ];
 }
 
-function homeContinue(d) {
-  const r = d.last_repo;
-  const title = el("h2", { class: "card-title", id: "home-continue-title", text: "Continue where you left off" });
-  if (!r) {
-    return el("section", { class: "card home-continue", "aria-labelledby": "home-continue-title" }, title,
-      el("p", { class: "note", text: "Your repositories are being indexed. They will be here once they are ready." }));
-  }
-  const [owner, name] = splitName(r.name);
-  const languages = languagesOf(r);
-  const q = d.last_question;
-  const lines = q ? answerLines(q.answer, 2) : [];
-  return el("section", { class: "card home-continue", "aria-labelledby": "home-continue-title" },
-    title,
-    el("div", { class: "home-repo" },
-      el("h3", { class: "home-repo-name", title: r.name }, owner ? el("span", { class: "owner", text: `${owner}/` }) : null, name),
-      el("div", { class: "meta" },
-        languages.length ? el("span", { class: "dots" }, languages.slice(0, 4).map(([l]) => el("span", { class: "lang" }, dot(null, languageKey(l)), l))) : null,
-        formatDate(r.built) ? el("span", { text: `indexed ${formatDate(r.built)}` }) : null,
-        r.indexed_with ? el("code", { text: r.indexed_with }) : null)),
-    q ? el("div", { class: "home-last" },
-      el("p", { class: "home-last-q", text: q.question }),
-      lines.length ? el("p", { class: "home-last-a" }, lines.map((l) => el("span", { text: l }))) : null,
-      el("p", { class: "home-last-when" }, el("time", { datetime: q.created_at, text: timeAgo(q.created_at) }),
-        q.cited ? ` · ${plural(q.cited, "source")} cited` : ""))
-      : el("p", { class: "note", text: "No questions about it yet." }),
-    el("div", { class: "home-actions" },
-      el("button", { type: "button", class: "primary", id: "home-open", text: "Open repo", onclick: () => selectRepo(r.id) }),
-      el("button", { type: "button", class: "secondary", id: "home-follow-up", text: "Ask a follow-up",
-        onclick: () => (q ? openQuestion(q, { focus: true }) : selectRepo(r.id).then(focusQuestion)) })));
+/** The icon tile: the main language's icon (code if unknown), with a lock badge when the repo is private. */
+function repoTile(r) {
+  const top = languagesOf(r)[0]?.[0];
+  return el("span", { class: "hcard-tile" }, icon(LANGUAGE_ICONS[languageKey(top)] || "code"),
+    r.private ? el("span", { class: "hcard-lock", title: "Private" }, icon("lock")) : null);
 }
 
+/** Languages with their dots, the most files first. */
+function languageBullet(r, n = 3) {
+  const languages = languagesOf(r);
+  if (!languages.length) return null;
+  return bullet(el("span", { class: "langs", title: languages.map(([l, k]) => plural(k, `${l} file`)).join(", ") },
+    languages.slice(0, n).map(([l]) => el("span", { class: "lang" }, dot(null, languageKey(l)), l))));
+}
+
+/** "indexed 3f2a9c1 · 3 Nov 2026", or null when neither is known. */
+function indexedBullet(r) {
+  const sha = r.sha ? String(r.sha).slice(0, 7) : "", built = formatDate(r.built);
+  return sha || built ? bullet(`indexed ${[sha, built].filter(Boolean).join(" · ")}`, null, { title: r.sha || null }) : null;
+}
+
+/** "3 new commits on the branch" for one of your repos whose branch has moved on; stays hidden otherwise. */
+function freshBullet(r) {
+  const li = bullet("", "accent", { hidden: true });
+  if (!isMine(r.id)) return li;
+  freshnessOf(r.id).then((f) => {
+    if (!f?.behind || !li.isConnected) return;
+    li.textContent = `${f.new_commits ? plural(f.new_commits, "new commit") : "new commits"} on the branch`;
+    li.title = `Indexed at ${String(f.indexed_commit).slice(0, 7)}; the branch is now at ${String(f.latest_commit).slice(0, 7)}. Update it from the card's menu.`;
+    li.hidden = false;
+  });
+  return li;
+}
+
+let homeCardSeq = 0;
+
+/**
+ * One repository as a Gridline workspace card: a panel that is one click target (the name's button
+ * stretches over the card and opens the repo), the language tile, the arrow, the name, and a mono list.
+ * `menu` is the "…" overflow; it sits above the stretched button, so it never opens the card.
+ */
+function homeCard(r, { bullets, open, menu = null, small = false, disabled = false }) {
+  const [owner, name] = splitName(r.name);
+  const listId = `hcard-meta-${++homeCardSeq}`;
+  return el("article", { class: `hcard${small ? " hcard--small" : ""}`, "data-repo": r.id },
+    el("div", { class: "hcard-head" },
+      repoTile(r),
+      el("span", { class: "hcard-corner" }, menu, icon("arrowUpRight", "hcard-arrow"))),
+    el("div", { class: "hcard-body" },
+      el("h3", { class: "hcard-name" },
+        el("button", { type: "button", class: "hcard-open", title: r.name, disabled: disabled || null, "aria-describedby": listId,
+                       onclick: disabled ? null : open },
+          owner ? el("span", { class: "owner", text: `${owner}/` }) : null, middleTruncateName(name, 40),
+          r.private ? el("span", { class: "visually-hidden", text: ", private" }) : null)),
+      el("ul", { class: "hcard-meta", id: listId }, bullets)));
+}
+
+/** Continue where you left off: the last repo, and the last question about it with the start of its answer. */
+function homeContinue(d) {
+  const r = d.last_repo;
+  const head = sectionTitle("home-continue-title", "play", "Continue where you left off");
+  if (!r) {
+    return el("section", { class: "home-section", "aria-labelledby": "home-continue-title" }, head,
+      homeNote("Your repositories are being indexed. They will be here once they are ready."));
+  }
+  const [owner, name] = splitName(r.name);
+  const q = d.last_question;
+  const lines = q ? answerLines(q.answer, 2) : [];
+  return el("section", { class: "home-section", "aria-labelledby": "home-continue-title" },
+    head,
+    el("div", { class: "hcard hcard--wide", "data-continue": r.id },
+      el("div", { class: "hcard-wide-repo" },
+        repoTile(r),
+        el("div", { class: "hcard-body" },
+          el("h3", { class: "hcard-name", title: r.name }, owner ? el("span", { class: "owner", text: `${owner}/` }) : null, name),
+          el("ul", { class: "hcard-meta" },
+            languageBullet(r, 4),
+            indexedBullet(r),
+            r.bridges ? bullet(plural(r.bridges, "cross-language bridge")) : null,
+            r.indexed_with ? bullet(`index ${r.indexed_with}`) : null))),
+      el("div", { class: "hcard-wide-side" },
+      q ? el("div", { class: "hcard-last" },
+        el("p", { class: "hcard-last-q", text: q.question }),
+        lines.length ? el("p", { class: "hcard-last-a" }, lines.map((l) => el("span", { text: l }))) : null,
+        el("p", { class: "hcard-last-meta" }, el("time", { datetime: q.created_at, text: timeAgo(q.created_at) }),
+          q.cited ? ` · ${plural(q.cited, "source")} cited` : ""))
+        : el("div", { class: "hcard-last" }, el("p", { class: "hcard-last-meta", text: "No questions about it yet." })),
+      el("div", { class: "home-actions" },
+        el("button", { type: "button", class: "primary", id: "home-open", text: "Open repo", onclick: () => selectRepo(r.id) }),
+        el("button", { type: "button", class: "secondary", id: "home-follow-up", text: "Ask a follow-up",
+          onclick: () => (q ? openQuestion(q, { focus: true }) : selectRepo(r.id).then(focusQuestion)) })))));
+}
+
+/** Recents: the last questions as mono rows (repo, question, cited, when); each row reopens its answer. */
 function homeRecent(d) {
-  return el("section", { class: "card home-recent", "aria-labelledby": "home-recent-title" },
-    el("h2", { class: "card-title", id: "home-recent-title", text: "Recent questions" }),
-    d.recent_questions.length ? el("ol", { class: "home-questions" }, d.recent_questions.map((q) => el("li", {},
-      el("button", { type: "button", class: "home-question", "data-question": q.id, onclick: () => openQuestion(q) },
-        el("span", { class: "q", title: q.question, text: q.question }),
-        el("span", { class: "meta" },
-          el("span", { class: "repo-chip", title: q.repo_name, text: middleTruncateName(splitName(q.repo_name)[1] || q.repo_name, 24) }),
-          el("time", { datetime: q.created_at, text: timeAgo(q.created_at) }),
-          q.cited ? el("span", { text: `${q.cited} cited` }) : null)))))
-      : el("p", { class: "note", text: "The questions you ask are kept here." }));
+  const rows = d.recent_questions;
+  return el("section", { class: "home-section", "aria-labelledby": "home-recent-title" },
+    sectionTitle("home-recent-title", "clock", "Recents", rows.length ? homeActivity(d) : null),
+    rows.length ? [
+      el("ol", { class: "home-rows", id: "home-questions" }, rows.map((q) => el("li", { "data-question": q.id },
+        el("button", { type: "button", class: "home-row", onclick: () => openQuestion(q),
+          "aria-label": `${q.question} (${q.repo_name}, ${q.cited ? `${q.cited} cited` : "none cited"}, ${timeAgo(q.created_at)})` },
+          el("span", { class: "home-row-repo", title: q.repo_name, text: middleTruncateName(splitName(q.repo_name)[1] || q.repo_name, 24) }),
+          el("span", { class: "home-row-q", title: q.question, text: q.question }),
+          el("span", { class: "home-row-cited", text: q.cited ? `${q.cited} cited` : "none cited" }),
+          el("time", { class: "home-row-when", datetime: q.created_at, text: timeAgo(q.created_at) }))))),
+      el("p", { class: "home-nomatch", id: "home-questions-none", hidden: true, text: "No questions match your search." }),
+    ] : el("div", { class: "home-empty" },
+      el("span", { class: "home-empty-tile" }, icon("clock")),
+      el("p", { text: "Your recent questions will appear here" })));
+}
+
+/**
+ * Questions per day for the last 7 days as a sparkline beside the Recents title (the strip already
+ * carries the week's total, the repos and the bridges, so a card of its own would repeat them).
+ */
+function homeActivity(d) {
+  const perDay = d.stats.per_day || [];
+  const max = Math.max(1, ...perDay);
+  const dayName = (back) => { const t = new Date(); t.setDate(t.getDate() - back); return WEEKDAY.format(t); };
+  const days = perDay.map((n, i) => `${dayName(perDay.length - 1 - i)}: ${plural(n, "question")}`);
+  return el("div", { class: "home-spark", role: "img", "aria-label": `Questions per day, the last 7 days. ${days.join(", ")}.`, title: days.join("\n") },
+    el("span", { class: "home-spark-label", "aria-hidden": "true", text: "7 days" }),
+    el("span", { class: "home-spark-bars", "aria-hidden": "true" },
+      perDay.map((n, i) => el("i", { style: `--h:${(n / max).toFixed(3)}`, "data-today": i === perDay.length - 1 ? "true" : null }))));
 }
 
 function homeRepos() {
-  return el("section", { class: "card home-repos-card", "aria-labelledby": "home-repos-title" },
-    el("div", { class: "home-section-head" },
-      el("h2", { class: "card-title", id: "home-repos-title", text: "Your repos" }),
-      el("div", { class: "home-actions" },
-        el("button", { type: "button", class: "primary small", text: "+ Add repo", onclick: () => state.openAddRepo?.() }),
-        el("button", { type: "button", class: "link-button", text: "All repos", onclick: () => setView("repos", { focus: true }) }))),
-    el("div", { id: "home-repos", class: "home-repos" }));
+  return el("section", { class: "home-section", "aria-labelledby": "home-repos-title" },
+    sectionTitle("home-repos-title", "folderGit", "Repositories",
+      el("button", { type: "button", class: "home-more", text: "All repos →", onclick: () => setView("repos", { focus: true }) })),
+    el("div", { id: "home-repos", class: "home-grid" }),
+    el("p", { class: "home-nomatch", id: "home-repos-none", hidden: true, text: "No repositories match your search." }));
+}
+
+/** Your repos and the ones being indexed for the first time (from their jobs), newest job first. */
+function homeRepoList() {
+  if (!state.home) return [];
+  const known = new Set(state.home.repos.map((r) => r.id));
+  const pending = [...state.jobs.values()].filter((j) => isActive(j.raw) && !known.has(j.repo_id))
+    .map((j) => ({ id: j.repo_id, name: j.name, languages: {}, pending: true }));
+  return [...pending, ...state.home.repos];
 }
 
 /** The repo grid; its statuses follow the live jobs (syncJobs calls this while any is running). */
 function renderHomeRepos() {
   const grid = $("#home-repos");
   if (!grid || !state.home) return;
-  const known = new Set(state.home.repos.map((r) => r.id));
-  const pending = [...state.jobs.values()].filter((j) => isActive(j.raw) && !known.has(j.repo_id))
-    .map((j) => ({ id: j.repo_id, name: j.name, languages: {}, pending: true }));
-  const list = [...pending, ...state.home.repos];
+  const list = homeRepoList();
   const signature = JSON.stringify(list.map((r) => {
     const j = state.jobs.get(r.id) || r.job;
     return [r.id, j?.status, Math.round((j?.progress || 0) * 100), r.reindex_to];
   }));
   if (grid.dataset.signature === signature && grid.childElementCount) return;   // a poll with nothing new
   grid.dataset.signature = signature;
-  grid.replaceChildren(...list.map(homeRepoCard));
+  grid.replaceChildren(...list.map(homeRepoCard),
+    el("button", { type: "button", class: "hcard hcard--add", id: "home-add-repo", onclick: () => state.openAddRepo?.() },
+      el("span", { class: "hcard-head" }, el("span", { class: "hcard-tile" }, icon("plus"))),
+      el("span", { class: "hcard-body" },
+        el("span", { class: "hcard-name", text: "Add repo" }),
+        el("span", { class: "hcard-hint", text: "Index a GitHub repository" }))));
+  if (openRowMenu && !openRowMenu.trigger.isConnected) closeRowMenu();      // its card was redrawn
+  applyHomeFilter();
 }
 
 function homeRepoCard(r) {
   const job = state.jobs.get(r.id) || (r.job ? jobView(r.job) : null);
   const status = repoStatus(r, job);
+  const busy = r.pending || status.key === "indexing";
   const percent = status.key === "indexing" && status.label !== "Queued" ? ` ${Math.round((status.progress || 0) * 100)}%` : "";
-  const [owner, name] = splitName(r.name);
-  const languages = languagesOf(r);
-  const ready = !r.pending && status.key !== "indexing";
-  return el("div", { class: "home-repo-card", "data-repo": r.id },
-    el("button", { type: "button", class: "home-repo-open", title: r.name, disabled: !ready || null,
-                   onclick: ready ? () => selectRepo(r.id) : null },
-      el("span", { class: "name" }, owner ? el("span", { class: "owner", text: `${owner}/` }) : null, middleTruncateName(name, 28)),
-      el("span", { class: "status-pill", "data-tone": status.tone, text: `${status.label}${percent}` }),
-      el("span", { class: "langs" }, languages.length ? languages.slice(0, 3).map(([l]) => el("span", { class: "lang" }, dot(null, languageKey(l)), l))
-        : r.pending ? "first indexing" : "")),
-    ready ? freshnessNote(r, { compact: true }) : null);
+  const open = () => selectRepo(r.id);
+  // the Repos page's actions, minus Remove (that stays on the Repos page, behind its table)
+  const menu = r.pending ? null : rowMenu(`Actions for ${r.name}`, [
+    { text: "Open", onclick: open, disabled: busy },
+    { text: "Update to latest", disabled: busy, onclick: () => updateToLatest(r) },
+    { text: r.reindex_to ? `Re-index with ${r.reindex_to}` : "Re-index", disabled: busy, onclick: () => reindexRepo(r) },
+    { text: "Rebuild index", disabled: busy, onclick: () => rebuildIndex(r),
+      title: "Rebuild the index at the same commit and version: re-chunk and re-embed" },
+    { text: "Manage on the Repos page", onclick: () => setView("repos", { focus: true }) },
+  ]);
+  return homeCard(r, {
+    open, menu, disabled: busy,
+    bullets: [
+      languageBullet(r) || (r.pending ? bullet("first indexing") : null),
+      indexedBullet(r),
+      r.bridges ? bullet(plural(r.bridges, "cross-language bridge")) : null,
+      status.key === "indexing" ? bullet(`${status.label}${percent}`, "warn")
+        : status.key === "failed" ? bullet("last indexing failed", "bad", { title: job?.error || null })
+          : r.reindex_to ? bullet(`update available → ${r.reindex_to}`, "accent") : null,
+      busy ? null : freshBullet(r),
+    ],
+  });
 }
 
-function homeActivity(d) {
-  const s = d.stats;
-  const today = s.per_day[s.per_day.length - 1] || 0;
-  const dayName = (back) => { const t = new Date(); t.setDate(t.getDate() - back); return WEEKDAY.format(t); };
-  const indexing = d.repos.filter((r) => repoStatus(r, state.jobs.get(r.id) || (r.job ? jobView(r.job) : null)).key === "indexing").length;
-  const withBridges = d.repos.filter((r) => r.bridges).sort((a, b) => b.bridges - a.bridges);
-  return el("section", { class: "home-activity", "aria-labelledby": "home-activity-title" },
-    el("h2", { class: "home-heading", id: "home-activity-title", text: "Activity" }),
-    el("div", { class: "tiles home-tiles" },
-      tile("Questions this week", s.questions_week,
-        today ? el("b", { class: "up", text: `+${today} today` }) : s.questions_week ? "none today" : "none yet",
-        bars(s.per_day.map((n, i) => ({ value: n, title: `${dayName(6 - i)}: ${plural(n, "question")}` })), { current: 6, empty: !s.questions_week })),
-      tile("Repos", s.repos, indexing ? `${indexing} indexing` : "on your account",
-        bars(d.repos.slice(0, 8).map((r) => ({ value: 1, title: r.name })), { empty: !s.repos })),
-      tile("Bridges found", s.bridges, s.bridges ? `in ${plural(withBridges.length, "repo")}` : "none yet",
-        bars(withBridges.slice(0, 8).map((r) => ({ value: r.bridges, title: `${r.name}: ${plural(r.bridges, "bridge")}` })),
-          { empty: !s.bridges, cat: "var(--cat-bridge)" }))));
+/** The demo repositories as small cards (open to everyone). */
+function homeDemos({ title = "Demos" } = {}) {
+  return el("section", { class: "home-section", "aria-labelledby": "home-demos-title" },
+    sectionTitle("home-demos-title", "flask", title),
+    el("div", { id: "home-demos", class: "home-grid" }, state.demos.map((d) => {
+      const counts = d.counts || {};
+      return homeCard(d, {
+        small: true, open: () => selectRepo(d.id),
+        bullets: [
+          languageBullet(d),
+          counts.files ? bullet(`${plural(counts.files, "file")} · ${plural(counts.functions || 0, "function")}`) : null,
+          indexedBullet(d),
+        ],
+      });
+    })),
+    el("p", { class: "home-nomatch", id: "home-demos-none", hidden: true, text: "No demos match your search." }));
 }
 
-function homeDemos({ title = "Try a demo" } = {}) {
-  return el("section", { class: "home-demos", "aria-labelledby": "home-demos-title" },
-    el("h2", { class: "home-heading", id: "home-demos-title", text: title }),
-    el("div", { class: "home-demo-row" }, state.demos.map((d) => el("button", {
-      type: "button", class: "chip", title: d.description || d.name, text: d.name, onclick: () => selectRepo(d.id) }))));
+/** The search box: hide the repo cards and question rows that don't match (lib.js filterHome); say so when none do. */
+function applyHomeFilter() {
+  const box = $("#home"), input = $("#home-search");
+  if (!box || !input || !state.home) return;
+  const query = input.value;
+  const active = searchTerms(query).length > 0;
+  const found = filterHome(query, { repos: [...homeRepoList(), ...state.demos], questions: state.home.recent_questions, describe: repoDescription });
+  const repos = new Set(found.repos.map((r) => String(r.id)));
+  const questions = new Set(found.questions.map((q) => String(q.id)));
+  box.querySelectorAll(".hcard[data-repo]").forEach((card) => { card.hidden = !repos.has(card.dataset.repo); });
+  box.querySelectorAll("#home-questions > li").forEach((li) => { li.hidden = !questions.has(li.dataset.question); });
+  const add = $("#home-add-repo");
+  if (add) add.hidden = active;
+  for (const [list, none] of [["#home-repos", "#home-repos-none"], ["#home-demos", "#home-demos-none"], ["#home-questions", "#home-questions-none"]]) {
+    const items = $(list), message = $(none);
+    if (!items || !message) continue;
+    const any = [...items.children].some((c) => !c.hidden);
+    items.hidden = !any;
+    message.hidden = any || !active;        // an empty list with no search says nothing
+  }
+}
+
+/** The search field, its shortcut (Ctrl+K, or ⌘K on a Mac: only while Home is on screen) and its key hint. */
+function setupHome() {
+  const search = $("#home-search");
+  const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || "");
+  $("#home-kbd").textContent = mac ? "⌘K" : "Ctrl K";
+  search.setAttribute("aria-keyshortcuts", mac ? "Meta+K" : "Control+K");
+  search.addEventListener("input", applyHomeFilter);
+  document.addEventListener("keydown", (e) => {
+    if (state.view !== "home" || $("#view-home").hidden || $("#home-search-box").hidden) return;
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return;
+    if (document.querySelector("dialog[open]")) return;
+    e.preventDefault();
+    search.focus();
+    search.select();
+  });
 }
 
 function focusQuestion() {
@@ -3745,6 +3955,7 @@ async function start() {
   setupRepoSwitcher();
   setupFocus();
   setupRepos();
+  setupHome();
   const openAddRepo = setupAddRepo();
   state.openAddRepo = openAddRepo;
   renderRepoHead(null);

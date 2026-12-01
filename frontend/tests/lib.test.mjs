@@ -291,3 +291,68 @@ test("repoStatus tells a rebuild from an indexing job", () => {
   assert.equal(repoStatus({ reindex_to: "v10" }, null).label, "Update available");
   assert.equal(repoStatus({}, { status: "failed" }).label, "Failed");
 });
+
+// ── Home: the search box and the date line ───────────────────────────────────
+import { filterHome, formatToday, matchesTerms, searchTerms } from "../lib.js";
+
+const HOME_REPOS = [
+  { id: "a", name: "psf/requests", description: "HTTP for Humans", languages: { Python: 40 } },
+  { id: "b", name: "acme/shop", description: "Indexed from GitHub.", languages: { TypeScript: 12, HTML: 3 } },
+  { id: "c", name: "acme/engine", description: null, languages: { "C++": 80, Go: 2 } },
+];
+const HOME_QUESTIONS = [
+  { id: 1, question: "Who calls send()?", repo_name: "psf/requests" },
+  { id: 2, question: "Where is the cart total computed?", repo_name: "acme/shop" },
+];
+
+test("searchTerms splits and lower-cases the query", () => {
+  assert.deepEqual(searchTerms("  Flask   ROUTES "), ["flask", "routes"]);
+  assert.deepEqual(searchTerms(""), []);
+  assert.deepEqual(searchTerms(null), []);
+});
+
+test("matchesTerms needs every word, in any field", () => {
+  assert.equal(matchesTerms([], "anything"), true);
+  assert.equal(matchesTerms(["acme", "go"], "acme/engine", ["C++", "Go"]), true);
+  assert.equal(matchesTerms(["acme", "rust"], "acme/engine", ["C++", "Go"]), false);
+  assert.equal(matchesTerms(["null"], null, undefined, "x"), false);       // missing fields are skipped, never "null"
+});
+
+test("filterHome with an empty query keeps everything, in order", () => {
+  for (const q of ["", "   ", null, undefined]) {
+    const out = filterHome(q, { repos: HOME_REPOS, questions: HOME_QUESTIONS });
+    assert.deepEqual(out.repos.map((r) => r.id), ["a", "b", "c"]);
+    assert.deepEqual(out.questions.map((x) => x.id), [1, 2]);
+  }
+});
+
+test("filterHome matches repos by name, description and language, case-insensitively", () => {
+  const ids = (q) => filterHome(q, { repos: HOME_REPOS }).repos.map((r) => r.id);
+  assert.deepEqual(ids("REQUESTS"), ["a"]);
+  assert.deepEqual(ids("humans"), ["a"]);                // description
+  assert.deepEqual(ids("typescript"), ["b"]);            // language
+  assert.deepEqual(ids("c++"), ["c"]);
+  assert.deepEqual(ids("acme"), ["b", "c"]);
+  assert.deepEqual(ids("acme go"), ["c"]);               // every word must appear
+  assert.deepEqual(ids("nothing-like-this"), []);
+});
+
+test("filterHome searches the description it is given", () => {
+  const describe = (r) => (/^Indexed from GitHub\b/.test(r.description || "") ? "" : r.description);
+  assert.deepEqual(filterHome("indexed", { repos: HOME_REPOS }).repos.map((r) => r.id), ["b"]);
+  assert.deepEqual(filterHome("indexed", { repos: HOME_REPOS, describe }).repos.map((r) => r.id), []);
+});
+
+test("filterHome matches questions by their text and their repo's name", () => {
+  const ids = (q) => filterHome(q, { questions: HOME_QUESTIONS }).questions.map((x) => x.id);
+  assert.deepEqual(ids("send"), [1]);
+  assert.deepEqual(ids("shop"), [2]);                    // repo name
+  assert.deepEqual(ids("cart acme"), [2]);
+  assert.deepEqual(ids("cart requests"), []);
+  assert.deepEqual(filterHome("x", {}).repos, []);       // nothing given, nothing back
+});
+
+test("formatToday reads weekday, day, month, year", () => {
+  assert.equal(formatToday(new Date(2026, 11, 1), "en"), "Tue, 1 Dec 2026");
+  assert.equal(formatToday(new Date(2027, 0, 9), "en-US"), "Sat, 9 Jan 2027");
+});
