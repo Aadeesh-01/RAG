@@ -5,7 +5,8 @@ plus the logging setup.
   SecurityHeaders   CSP (the inline-script hashes are computed from the frontend's
                     HTML at start-up, so they never go stale), nosniff, Referrer-Policy,
                     X-Frame-Options / frame-ancestors 'none', Permissions-Policy, HSTS when
-                    PUBLIC_URL is https
+                    PUBLIC_URL is https; X-Robots-Tag: noindex on everything but the landing
+                    page (seo.noindex_path: the app, sign-in, shared answers, /api/*)
   BodyLimit         413 for request bodies over MAX_BODY bytes (declared or streamed)
   OriginCheck       403 for POST/PUT/PATCH/DELETE whose Origin (or Referer) isn't PUBLIC_URL
   ProxyHopsLog      one INFO line with the X-Forwarded-For chain length (never the addresses)
@@ -23,6 +24,8 @@ import re
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
+
+from .seo import noindex_path
 
 MAX_BODY = 64 * 1024
 UNSAFE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
@@ -89,16 +92,17 @@ class SecurityHeaders:
         ]
         if public_url.startswith("https://"):
             self.headers.append((b"strict-transport-security", b"max-age=31536000; includeSubDomains"))
-        self.names = {name for name, _ in self.headers}
+        self.names = {name for name, _ in self.headers} | {b"x-robots-tag"}
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        headers = self.headers + ([(b"x-robots-tag", b"noindex")] if noindex_path(scope.get("path", "")) else [])
 
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
                 kept = [(k, v) for k, v in message.get("headers", []) if k.lower() not in self.names]
-                message = {**message, "headers": kept + self.headers}
+                message = {**message, "headers": kept + headers}
             await send(message)
 
         await self.app(scope, receive, send_with_headers)

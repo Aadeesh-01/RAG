@@ -62,6 +62,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 from pydantic import BaseModel, Field, SecretStr
 from starlette.background import BackgroundTask
 from starlette.datastructures import MutableHeaders
+from starlette.middleware.gzip import GZipMiddleware
 
 from ..config import get_config
 from ..gitfetch import FetchError
@@ -69,7 +70,7 @@ from ..index import ModelUnavailable, SharedEncoder
 from ..llm import DEFAULT_REMOTE_MODELS, FallbackChain, LLMUnavailable, RemoteLLM
 from ..visualize import graph_data
 from ..db import Database, default_url, safe_url
-from . import freshness, history, home
+from . import freshness, history, home, seo
 from .auth import SESSION_COOKIE, Auth, GitHubError, GitHubReauth
 from .jobs import Indexer, NeedsToken, NotAllowed, QueueFull
 from .limits import LRU, AnswerCache, DailyUsage, Gate, RateLimiter, client_ip
@@ -167,26 +168,36 @@ class RevalidateFrontend:
     browsers check for a new version every time (a cheap 304 when unchanged).
     Without it, browsers guess a freshness lifetime from Last-Modified and can
     keep running an old auth.js next to a new login.js.
+    Except (seo.cache_control): a stylesheet the landing page links at its content
+    hash (?v=) is kept a year; images and fonts a week; robots.txt and the sitemap a day.
     Plain ASGI, so the answer stream (SSE) passes through untouched.
     """
 
     PAGES = ("/", "/app", "/login")
     SUFFIXES = (".html", ".js", ".mjs", ".css")
 
-    def __init__(self, app):
+    def __init__(self, app, assets=None):
         self.app = app
+        self.assets = assets                       # seo.Assets: the stylesheets' content hashes
 
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "") if scope["type"] == "http" else ""
-        if not path or path.startswith("/api/") or not (path in self.PAGES or path.endswith(self.SUFFIXES)):
+        if not path or path.startswith("/api/"):
+            return await self.app(scope, receive, send)
+        query = scope.get("query_string", b"").decode("latin-1")
+        value = seo.cache_control(path, query, self.assets)
+        if value is None and (path in self.PAGES or path.endswith(self.SUFFIXES)):
+            value = "no-cache"
+        if value is None:
             return await self.app(scope, receive, send)
 
-        async def send_revalidating(message):
-            if message["type"] == "http.response.start":
-                MutableHeaders(scope=message)["Cache-Control"] = "no-cache"
+        async def send_cache_control(message):
+            # a long lifetime only for a file that was there (a 404 is revalidated like before)
+            if message["type"] == "http.response.start" and (value == "no-cache" or message.get("status", 200) < 400):
+                MutableHeaders(scope=message)["Cache-Control"] = value
             await send(message)
 
-        await self.app(scope, receive, send_revalidating)
+        await self.app(scope, receive, send_cache_control)
 
 
 class Rebuilding(Exception):
@@ -255,8 +266,11 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
                   openapi_url="/openapi.json" if docs else None)
     app.state.repos, app.state.indexer, app.state.auth, app.state.db = repos, indexer, auth, db
     app.state.cache, app.state.usage, app.state.graphs, app.state.asking = cache, usage, graphs, asking
+    assets = seo.Assets(FRONTEND_DIR)
     app.add_middleware(ProxyHopsLog, trusted_proxy_hops=settings.trusted_proxy_hops)    # innermost; logs once
-    app.add_middleware(RevalidateFrontend)
+    # gzip for pages, scripts, stylesheets and JSON (Starlette leaves text/event-stream, the answers, alone)
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
+    app.add_middleware(RevalidateFrontend, assets=assets)
     app.add_middleware(SecurityHeaders, frontend_dir=FRONTEND_DIR if os.path.isdir(FRONTEND_DIR) else None,
                        public_url=settings.public_url)
     app.add_middleware(BodyLimit)
@@ -741,7 +755,10 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
                 return Response(status_code=304, headers={"ETag": etag})
             return response
 
-        # pages: / is the home page (index.html, served by the mount), the tool lives at /app
+        # pages: / is the home page (index.html with its head filled in, seo.py), the tool lives at /app;
+        # /robots.txt and /sitemap.xml keep search engines to the home page
+        seo.install(app, settings, FRONTEND_DIR, assets)
+
         @app.get("/app", include_in_schema=False)
         def app_page(request: Request):
             return page("app.html", request)

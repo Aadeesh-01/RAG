@@ -48,12 +48,17 @@ jobs:
           tags: |
             type=sha,prefix=sha-,format=short
             type=raw,value=latest,enable={{is_default_branch}}
+      - name: Build date
+        id: date
+        run: echo "date=$(git log -1 --format=%cs)" >> "$GITHUB_OUTPUT"     # the commit's date: the sitemap's <lastmod>
       - name: Build the image
         uses: docker/build-push-action@v6
         with:
           context: .
           push: false
           load: true
+          build-args: |
+            BUILD_DATE=${{ steps.date.outputs.date }}
           tags: |
             coderag:ci
             ${{ steps.meta.outputs.tags }}

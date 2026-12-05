@@ -62,7 +62,10 @@ PLAIN_ENV=(
   "HF_HUB_OFFLINE=1"
   "CODERAG_LIVE_CHECK=false"
 )
-note "prod.env: all $(( ${#SECRET_VARS[@]} + 1 )) values set"
+# optional, not secret: Google Search Console's verification token (a meta tag on / only)
+VERIFICATION="$(env_get "$ENV_FILE" CODERAG_GOOGLE_SITE_VERIFICATION)"
+[ -z "$VERIFICATION" ] || PLAIN_ENV+=("CODERAG_GOOGLE_SITE_VERIFICATION=$VERIFICATION")
+note "prod.env: all $(( ${#SECRET_VARS[@]} + 1 )) values set${VERIFICATION:+ (and the Google site verification)}"
 
 # the same image update.sh picks: the newest main commit whose CI passed (or TAG / IMAGE)
 IMAGE="$(resolve_image "$(repo_slug)" "$IMAGE" "$TAG")" || exit 1
