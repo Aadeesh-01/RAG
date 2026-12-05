@@ -66,6 +66,10 @@ ENV PATH=/opt/venv/bin:$PATH PYTHONPATH=/app PYTHONUNBUFFERED=1 PYTHONDONTWRITEB
     CODERAG_TRUSTED_PROXY_HOPS=1 FORWARDED_ALLOW_IPS=* \
     PORT=7860
 
+# the commit's date (YYYY-MM-DD; CI passes it): /sitemap.xml's <lastmod>. Last, so a new date costs no cached layer
+ARG BUILD_DATE=""
+ENV CODERAG_BUILD_DATE=$BUILD_DATE
+
 USER user
 EXPOSE 7860
 

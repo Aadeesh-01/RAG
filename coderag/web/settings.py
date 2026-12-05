@@ -54,6 +54,11 @@ class Settings:
     session_secret: str = field(default="", repr=False)    # signs cookies (>= 32 characters)
     token_key: str = field(default="", repr=False)         # encrypts stored GitHub tokens (>= 32 characters)
     public_url: str = ""                                   # e.g. https://coderag.example.com
+    # Search engines (coderag/web/seo.py): Google Search Console's verification token, put in a
+    # <meta> on the landing page only; and the build date (YYYY-MM-DD, set by the image build) as
+    # the sitemap's <lastmod>
+    google_site_verification: str = ""
+    build_date: str = ""
 
     @property
     def demos_path(self):

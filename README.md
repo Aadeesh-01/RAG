@@ -368,6 +368,7 @@ These are **variables**:
 | `CODERAG_PUBLIC_URL` | `https://<you>-<space>.hf.space` (or your domain) |
 | `CODERAG_TRUSTED_PROXY_HOPS` | `1` (the image's default; HF's proxy adds one `X-Forwarded-For` entry) |
 | `CODERAG_MAX_LOADED_REPOS` | `3` on the free hardware (optional) |
+| `CODERAG_GOOGLE_SITE_VERIFICATION` | Google Search Console's HTML-tag token (optional; see below) |
 
 **4. GitHub OAuth app.** On GitHub, go to **Settings → Developer settings → OAuth Apps**. Set the
 homepage to `https://<you>-<space>.hf.space` and the **callback URL** to
@@ -378,6 +379,22 @@ exactly. Use a separate OAuth app for local development.
 the session cookie a site of its own, so it doesn't rely on `hf.space` being treated as a public
 suffix. Change `CODERAG_PUBLIC_URL` and the OAuth callback when you switch. The server's Origin check
 refuses requests that change state from any other origin (DEPLOY_AUDIT.md #27).
+
+**Search engines.** Only the landing page (`/`) is meant for Google; everything else says so
+([coderag/web/seo.py](coderag/web/seo.py)):
+
+- `/robots.txt` allows `/` and disallows `/app`, `/login`, `/answer`, `/a/` (shared answers) and
+  `/api/`, and points to `/sitemap.xml`, which lists `/` alone. Both use `CODERAG_PUBLIC_URL` (the
+  request's own address when it is empty, as locally), so no domain is written anywhere.
+- `/` gets its `canonical`, `og:url`, `og:image` and a JSON-LD `SoftwareApplication` block from the
+  server; the app page has `<meta name="robots" content="noindex">`, and every other page and every
+  `/api/` response carries `X-Robots-Tag: noindex`.
+- The sitemap's `<lastmod>` is `CODERAG_BUILD_DATE`, which the image sets from the commit's date (CI
+  passes it as the `BUILD_DATE` build argument; without it there is no `<lastmod>`).
+- To verify the site in Google Search Console, choose the **HTML tag** method and set
+  `CODERAG_GOOGLE_SITE_VERIFICATION` to the tag's `content` value: a plain variable, not a secret. The
+  meta tag appears on `/` only. On Azure, put it in `deploy/azure/prod.env` and run `deploy`; then
+  submit `https://<your site>/sitemap.xml` in Search Console.
 
 **Known limitation: the disk resets.** A free Space's disk is wiped on every restart and rebuild.
 Users, history, shares and the list of indexed repos are kept in Neon, but the index files under
@@ -417,7 +434,9 @@ Pull requests build the image without pushing it.
    build history before every push.
 2. `cp deploy/azure/prod.env.example deploy/azure/prod.env` and fill it in. `prod.env` is git- and docker-ignored.
    It holds the five secrets (`CODERAG_SESSION_SECRET`, `CODERAG_TOKEN_KEY`, `CODERAG_GITHUB_CLIENT_SECRET`,
-   `CODERAG_DATABASE_URL`, `GROQ_API_KEY`) and `CODERAG_GITHUB_CLIENT_ID`.
+   `CODERAG_DATABASE_URL`, `GROQ_API_KEY`) and `CODERAG_GITHUB_CLIENT_ID`, and optionally
+   `CODERAG_GOOGLE_SITE_VERIFICATION` (Search Console's HTML-tag token, set as a plain env var; see
+   "Search engines" above).
 3. Deploy:
 
    ```powershell
@@ -447,7 +466,7 @@ What `deploy` creates and sets:
 | Container app | `coderag`: the GHCR image, 1 vCPU / 2 GiB, min 0 / max 1 replicas, external HTTPS ingress on port 7860 (HTTP redirects to HTTPS) |
 | Probes | startup and readiness on `/api/ready` (startup allows 120 s: 20 s delay plus 10 × 10 s), liveness on `/api/health` |
 | Secrets | the five from `prod.env` as Container Apps secrets, referenced by env vars. They are passed to az as arguments, never written to a file or printed |
-| Env | `CODERAG_GITHUB_CLIENT_ID`, `CODERAG_PUBLIC_URL=https://<fqdn>`, `CODERAG_TRUSTED_PROXY_HOPS=1`, `CODERAG_DATA_DIR=/data`, `CODERAG_DEMOS_DIR=/opt/demos`, `CODERAG_MAX_LOADED_REPOS=3`, `HF_HUB_OFFLINE=1`, `CODERAG_LIVE_CHECK=false` |
+| Env | `CODERAG_GITHUB_CLIENT_ID`, `CODERAG_PUBLIC_URL=https://<fqdn>`, `CODERAG_TRUSTED_PROXY_HOPS=1`, `CODERAG_DATA_DIR=/data`, `CODERAG_DEMOS_DIR=/opt/demos`, `CODERAG_MAX_LOADED_REPOS=3`, `HF_HUB_OFFLINE=1`, `CODERAG_LIVE_CHECK=false`, and `CODERAG_GOOGLE_SITE_VERIFICATION` when prod.env sets it |
 
 `CODERAG_PUBLIC_URL` is set in two phases. Phase 1 creates the app with its image, secrets, ingress and scale
 settings. The script then reads the app's FQDN, and phase 2 applies the full template: the public URL, the

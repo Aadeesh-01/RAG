@@ -5,9 +5,9 @@
 
 :root {
   /* type: a sans for everything a person reads, a mono for what the system measured */
-  --font-body: "Host Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Host Grotesk", "Host Grotesk Fallback", ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-body);
-  --font-measured: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+  --font-measured: "Atkinson Hyperlegible Mono", "Atkinson Hyperlegible Mono Fallback", ui-monospace, monospace;
   --text-2xs: 0.6875rem; --text-xs: 0.75rem; --text-code: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lead: 1.125rem;
   --text-lg: 1.25rem; --text-xl: 1.5rem; --text-2xl: 1.875rem; --text-3xl: 2.25rem; --text-stat: 2rem;
   --text-hero: clamp(2.4rem, 1.6rem + 3.2vw, 4.25rem);

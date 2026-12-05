@@ -1,3 +1,9 @@
+/* metric-matched local fallbacks (measured against the web fonts): until Host Grotesk and the mono arrive
+   (display=swap), text takes nearly the same space, so the swap doesn't move the page */
+@font-face { font-family: "Host Grotesk Fallback"; src: local("Arial"), local("ArialMT");
+             size-adjust: 103.67%; ascent-override: 98.39%; descent-override: 30.87%; line-gap-override: 0%; }
+@font-face { font-family: "Atkinson Hyperlegible Mono Fallback"; src: local("Courier New"), local("CourierNewPSMT");
+             size-adjust: 105.32%; ascent-override: 93.05%; descent-override: 30.38%; line-gap-override: 0%; }
 *, *::before, *::after { box-sizing: border-box; }
 html, body { overflow-x: clip; }
 html { scrollbar-color: var(--color-rule-2) transparent; }

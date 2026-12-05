@@ -105,8 +105,18 @@ def test_prod_env_is_gitignored_and_the_template_is_not():
 
 def test_the_template_has_every_key_and_no_values():
     values = predeploy_check.read_env_file(os.path.join(AZURE, "prod.env.example"))
-    assert set(values) == set(SECRETS) | {"CODERAG_GITHUB_CLIENT_ID"}
+    assert set(values) == set(SECRETS) | {"CODERAG_GITHUB_CLIENT_ID", "CODERAG_GOOGLE_SITE_VERIFICATION"}
     assert all(v == "" for v in values.values())
+
+
+@pytest.mark.parametrize("deploy", ["deploy.ps1", "deploy.sh"])
+def test_the_google_verification_is_a_plain_optional_env_var(deploy):
+    s = read("deploy", "azure", deploy)
+    assert "CODERAG_GOOGLE_SITE_VERIFICATION" in s
+    # set with the plain env vars (when prod.env has it), never as a Container Apps secret
+    secrets = s.split("SECRET_VARS=(", 1)[1].split(")", 1)[0] if deploy.endswith(".sh") else s.split("$SecretEnv = ", 1)[1].split("}", 1)[0]
+    assert "CODERAG_GOOGLE_SITE_VERIFICATION" not in secrets
+    assert ("PLAIN_ENV+=(\"CODERAG_GOOGLE_SITE_VERIFICATION=" in s) or ("$PlainEnv['CODERAG_GOOGLE_SITE_VERIFICATION']" in s)
 
 
 # ── CI: push to GHCR on main only ───────────────────────────────────────────

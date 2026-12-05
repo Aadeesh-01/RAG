@@ -76,7 +76,9 @@ $missing = @($needed | Where-Object { -not $values[$_] })
 if ($missing.Count) { Stop-Deploy "empty in $(Split-Path -Leaf $EnvFile): $($missing -join ', ')" }
 foreach ($name in $SecretEnv.Values) { Add-Secret $values[$name] }
 $PlainEnv['CODERAG_GITHUB_CLIENT_ID'] = $values['CODERAG_GITHUB_CLIENT_ID']
-Write-Note "prod.env: all $($needed.Count) values set"
+# optional, not secret: Google Search Console's verification token (a meta tag on / only)
+if ($values['CODERAG_GOOGLE_SITE_VERIFICATION']) { $PlainEnv['CODERAG_GOOGLE_SITE_VERIFICATION'] = $values['CODERAG_GOOGLE_SITE_VERIFICATION'] }
+Write-Note ("prod.env: all $($needed.Count) values set" + $(if ($values['CODERAG_GOOGLE_SITE_VERIFICATION']) { ' (and the Google site verification)' } else { '' }))
 
 # the same image update.ps1 picks: the newest main commit whose CI passed (or -Tag / -Image)
 $Image = Resolve-Image (Get-RepoSlug) $Image $Tag
