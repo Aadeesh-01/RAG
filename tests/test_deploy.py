@@ -106,12 +106,14 @@ def test_env_files_and_the_exit_code(tmp_path):
     good = tmp_path / "good.env"
     good.write_text("\n".join(["# production", *[f"export {k}='{v}'" for k, v in env(tmp_path).items()]]) + "\n")
     assert predeploy_check.read_env_file(good)["CODERAG_TRUSTED_PROXY_HOPS"] == "1"
-    run = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "predeploy_check.py"), "--env-file", str(good)],
+    run = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "predeploy_check.py"), "--offline",
+                          "--env-file", str(good)],
                          capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, run.stdout + run.stderr
     bad = tmp_path / "bad.env"
     bad.write_text("CODERAG_PUBLIC_URL=http://coderag.example.com\n")
-    run = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "predeploy_check.py"), "--env-file", str(bad)],
+    run = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "predeploy_check.py"), "--offline",
+                          "--env-file", str(bad)],
                          capture_output=True, text=True, timeout=120, cwd=str(tmp_path))
     assert run.returncode == 1 and "must be https://" in run.stdout
 
