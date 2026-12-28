@@ -34,8 +34,11 @@ PYTHON="${PYTHON:-}"                     # for predeploy_check.py (default: .ven
 # shellcheck source=lib.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
-SECRET_NAMES=(session-secret token-key github-client-secret database-url groq-api-key)
-SECRET_VARS=(CODERAG_SESSION_SECRET CODERAG_TOKEN_KEY CODERAG_GITHUB_CLIENT_SECRET CODERAG_DATABASE_URL GROQ_API_KEY)
+SECRET_NAMES=(session-secret token-key github-client-secret database-url)
+SECRET_VARS=(CODERAG_SESSION_SECRET CODERAG_TOKEN_KEY CODERAG_GITHUB_CLIENT_SECRET CODERAG_DATABASE_URL)
+# the free answers' providers: at least one key, the others may stay empty
+LLM_NAMES=(gemini-api-key groq-api-key openrouter-api-key)
+LLM_VARS=(GEMINI_API_KEY GROQ_API_KEY OPENROUTER_API_KEY)
 PORT=7860
 STORAGE_LINK=coderag-data                # the share's name inside the environment
 
@@ -51,6 +54,12 @@ for var in "${SECRET_VARS[@]}" CODERAG_GITHUB_CLIENT_ID; do
   [ -n "$(env_get "$ENV_FILE" "$var")" ] || missing="$missing $var"
 done
 [ -z "$missing" ] || die "empty in $(basename "$ENV_FILE"):$missing"
+REQUIRED_COUNT=$(( ${#SECRET_VARS[@]} + 1 )); llm_keys=""
+for i in "${!LLM_VARS[@]}"; do
+  [ -n "$(env_get "$ENV_FILE" "${LLM_VARS[$i]}")" ] || continue
+  SECRET_NAMES+=("${LLM_NAMES[$i]}"); SECRET_VARS+=("${LLM_VARS[$i]}"); llm_keys="$llm_keys ${LLM_VARS[$i]}"
+done
+[ -n "$llm_keys" ] || die "no LLM key in $(basename "$ENV_FILE"): set at least one of ${LLM_VARS[*]}"
 for var in "${SECRET_VARS[@]}"; do add_secret "$(env_get "$ENV_FILE" "$var")"; done
 CLIENT_ID="$(env_get "$ENV_FILE" CODERAG_GITHUB_CLIENT_ID)"
 PLAIN_ENV=(
@@ -65,7 +74,11 @@ PLAIN_ENV=(
 # optional, not secret: Google Search Console's verification token (a meta tag on / only)
 VERIFICATION="$(env_get "$ENV_FILE" CODERAG_GOOGLE_SITE_VERIFICATION)"
 [ -z "$VERIFICATION" ] || PLAIN_ENV+=("CODERAG_GOOGLE_SITE_VERIFICATION=$VERIFICATION")
-note "prod.env: all $(( ${#SECRET_VARS[@]} + 1 )) values set${VERIFICATION:+ (and the Google site verification)}"
+# optional, not secret: another order of models, "provider:model,provider:model"
+CHAIN="$(env_get "$ENV_FILE" CODERAG_SERVER_LLM_CHAIN)"
+[ -z "$CHAIN" ] || PLAIN_ENV+=("CODERAG_SERVER_LLM_CHAIN=$CHAIN")
+note "LLM keys:$llm_keys"
+note "prod.env: all $REQUIRED_COUNT values set${VERIFICATION:+ (and the Google site verification)}"
 
 # the same image update.sh picks: the newest main commit whose CI passed (or TAG / IMAGE)
 IMAGE="$(resolve_image "$(repo_slug)" "$IMAGE" "$TAG")" || exit 1

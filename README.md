@@ -130,11 +130,11 @@ curl -N -X POST http://127.0.0.1:7860/api/repos/requests/ask \
      -H "Content-Type: application/json" -d '{"question": "Who calls resolve_redirects?"}'
 ```
 
-Answers use the server's key (`GROQ_API_KEY`) unless the request brings its own
+Answers use the server's keys (see [Free models](#free-models)) unless the request brings its own
 (`"llm": {"provider": "groq", "api_key": "..."}`). A visitor's key is used for that request only and
 is never logged, cached or returned. Limits are per IP and per hour, with a daily cap on the server
 key (`CODERAG_SERVER_DAILY_CAP`, counted from the stored answers, so it survives restarts).
-Popular questions are cached. At most `CODERAG_MAX_CONCURRENT_ASKS` (8) answers stream at once (more
+Popular questions are cached, and answers about public repos are also saved in the database. At most `CODERAG_MAX_CONCURRENT_ASKS` (8) answers stream at once (more
 get 503), and a stream stops after `CODERAG_ASK_TIMEOUT` (90) seconds. If no LLM is available, the
 retrieved sources are still returned. Configuration uses `CODERAG_*` environment variables (see
 [coderag/web/settings.py](coderag/web/settings.py)).
@@ -265,13 +265,32 @@ unreadable, so private repos need a fresh sign-in. Deleting your account (`DELET
 revokes coderag's authorization on GitHub. Without these settings the server still runs: everyone is
 signed out and demos work as usual.
 
+## Free models
+
+The server tries several free models in order (`DEFAULT_LLM_CHAIN` in
+[coderag/web/settings.py](coderag/web/settings.py)) and moves on when one is out of quota, down, refuses
+its key or returns nothing. A provider without a key is left out.
+
+| Provider | Key | Used for private repos |
+|---|---|---|
+| Gemini API (Gemini Flash-Lite, Gemma 4) | `GEMINI_API_KEY`, from aistudio.google.com | no: the free tier may use prompts to improve Google's products |
+| Groq (gpt-oss-120b, gpt-oss-20b) | `GROQ_API_KEY`, from console.groq.com | yes |
+| OpenRouter (a `:free` model) | `OPENROUTER_API_KEY`, from openrouter.ai | no |
+
+`CODERAG_SERVER_LLM_CHAIN` (`provider:model,provider:model`) changes the models and their order.
+`CODERAG_PRIVATE_LLM_PROVIDERS` (default `groq`) lists the providers that may see code from private
+repositories: check a provider's data terms before adding it. With none available, questions about a private
+repository need the visitor's own key. Compare models before switching:
+`python eval/run_answers.py --runs gemini:cited --version v10 --model gemma-4-31b-it`.
+
 ## Database
 
 The web server keeps its state in a database: users (with their GitHub token, encrypted), the
 repositories it has indexed, indexing jobs, signed-in users' questions and answers (history), shared
 answer links and feedback. Index files (FAISS, chunks) stay on disk under `data/repos/`, and the
-database stores their path. The answer cache and rate limits are in memory, behind an interface,
-so a shared store such as Redis can be added later.
+database stores their path. Rate limits are in memory. Finished answers are kept in memory and,
+for public repositories answered with the server's models, in the `answers` table (`CODERAG_SAVED_ANSWERS`
+rows, 2000 by default, for `CODERAG_SAVED_ANSWER_DAYS`, 30), so a repeated question costs no quota after a restart.
 
 **Local (SQLite, the default).** Nothing to set up: the database is `data/coderag.db` (or
 `<CODERAG_DATA_DIR>/coderag.db`).
@@ -307,7 +326,8 @@ the next start. A question keeps the version that answered it and the text of th
 | `DELETE /api/repos/{id}/mine` | removes the repo from your list; its index is deleted when nobody else has it (demos never are) |
 | `DELETE /api/me` | deletes your account: your token (and coderag's GitHub authorization), repo list, history, feedback, shared links and indexing jobs |
 
-Signed-out visitors' questions are not stored: their history lasts for the browser session only.
+Signed-out visitors' questions are not stored: their history lasts for the browser session only. A saved answer
+about a public repository holds a hash of the question, not its text, and nothing about who asked.
 
 ## Deploy
 
@@ -359,7 +379,7 @@ git switch main && git branch -D space
 | `CODERAG_SESSION_SECRET` | `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
 | `CODERAG_TOKEN_KEY` | another one like it (must differ) |
 | `CODERAG_GITHUB_CLIENT_ID`, `CODERAG_GITHUB_CLIENT_SECRET` | from the OAuth app (step 4) |
-| `GROQ_API_KEY` | the server's LLM key (optional: without it, visitors use their own key) |
+| `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | the server's LLM keys, any of them (optional: without one, visitors use their own key) |
 
 These are **variables**:
 
@@ -433,8 +453,8 @@ Pull requests build the image without pushing it.
    then go to **Danger Zone → Change visibility → Public**. The image holds no secrets: CI scans its files, `ENV` and
    build history before every push.
 2. `cp deploy/azure/prod.env.example deploy/azure/prod.env` and fill it in. `prod.env` is git- and docker-ignored.
-   It holds the five secrets (`CODERAG_SESSION_SECRET`, `CODERAG_TOKEN_KEY`, `CODERAG_GITHUB_CLIENT_SECRET`,
-   `CODERAG_DATABASE_URL`, `GROQ_API_KEY`) and `CODERAG_GITHUB_CLIENT_ID`, and optionally
+   It holds the secrets (`CODERAG_SESSION_SECRET`, `CODERAG_TOKEN_KEY`, `CODERAG_GITHUB_CLIENT_SECRET`,
+   `CODERAG_DATABASE_URL`, and at least one of `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`) and `CODERAG_GITHUB_CLIENT_ID`, and optionally
    `CODERAG_GOOGLE_SITE_VERIFICATION` (Search Console's HTML-tag token, set as a plain env var; see
    "Search engines" above).
 3. Deploy:
@@ -465,7 +485,7 @@ What `deploy` creates and sets:
 | Storage | account `coderag<8 hex>` (Standard LRS, TLS 1.2, no public blobs). File share `coderag-data` (5 GB), registered in the environment and mounted at `/data` with `uid=1000,gid=1000`, the image's user |
 | Container app | `coderag`: the GHCR image, 1 vCPU / 2 GiB, min 0 / max 1 replicas, external HTTPS ingress on port 7860 (HTTP redirects to HTTPS) |
 | Probes | startup and readiness on `/api/ready` (startup allows 120 s: 20 s delay plus 10 × 10 s), liveness on `/api/health` |
-| Secrets | the five from `prod.env` as Container Apps secrets, referenced by env vars. They are passed to az as arguments, never written to a file or printed |
+| Secrets | those from `prod.env` as Container Apps secrets, referenced by env vars. They are passed to az as arguments, never written to a file or printed |
 | Env | `CODERAG_GITHUB_CLIENT_ID`, `CODERAG_PUBLIC_URL=https://<fqdn>`, `CODERAG_TRUSTED_PROXY_HOPS=1`, `CODERAG_DATA_DIR=/data`, `CODERAG_DEMOS_DIR=/opt/demos`, `CODERAG_MAX_LOADED_REPOS=3`, `HF_HUB_OFFLINE=1`, `CODERAG_LIVE_CHECK=false`, and `CODERAG_GOOGLE_SITE_VERIFICATION` when prod.env sets it |
 
 `CODERAG_PUBLIC_URL` is set in two phases. Phase 1 creates the app with its image, secrets, ingress and scale

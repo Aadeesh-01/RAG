@@ -4,7 +4,19 @@ import os
 from dataclasses import dataclass, field, fields
 from urllib.parse import urlsplit
 
+from ..llm import PROVIDERS
+
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+# The free answers' models, "provider:model", best first. A provider without a key in the
+# environment is left out; one that is busy, down or refuses its key is passed over (llm.FallbackChain).
+DEFAULT_LLM_CHAIN = (
+    "gemini:gemini-3.5-flash-lite",
+    "gemini:gemma-4-31b-it",
+    "groq:openai/gpt-oss-120b",
+    "groq:openai/gpt-oss-20b",
+    "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free",
+)
 
 
 class ConfigError(RuntimeError):
@@ -16,8 +28,13 @@ class Settings:
     data_dir: str = "data"                      # visitor indexes, clones, SQLite (a persistent disk)
     demos_dir: str = ""                         # curated demo indexes; "" = <data_dir>/demos
     database_url: str = field(default="", repr=False)   # CODERAG_DATABASE_URL (has the password); "" = sqlite:///<data_dir>/coderag.db
-    # Server-side LLM (key from the provider's env var, e.g. GROQ_API_KEY). Models are
-    # tried in order; each has its own rate limit on the provider side.
+    # Server-side LLMs (keys from the providers' env vars: GEMINI_API_KEY, GROQ_API_KEY,
+    # OPENROUTER_API_KEY): "provider:model" entries tried in order; () = DEFAULT_LLM_CHAIN
+    server_llm_chain: tuple = ()
+    # Free tiers may keep prompts and train on them, so code from private repositories goes only
+    # to these providers (or to the visitor's own key)
+    private_llm_providers: tuple = ("groq",)
+    # The older way to choose: one provider and its models. Used when set and server_llm_chain isn't.
     server_llm_provider: str = "groq"
     server_llm_models: tuple = ("openai/gpt-oss-120b", "openai/gpt-oss-20b")
     # Rate limits
@@ -27,7 +44,9 @@ class Settings:
     auth_per_ip_per_hour: int = 300             # sign-in, the OAuth callback, /api/auth/me, logout
     server_daily_cap: int = 800                 # all visitors, server key; keep below quota
     trusted_proxy_hops: int = 0                 # 1 behind one reverse proxy (HF Spaces)
-    answer_cache_size: int = 500
+    answer_cache_size: int = 500                # finished answers kept in memory
+    saved_answers: int = 2000                   # and in the database, public repos only (0 = none)
+    saved_answer_days: int = 30
     # Indexing visitors' GitHub repos
     index_per_ip_per_hour: int = 3              # new repos (already indexed ones are free)
     submit_per_ip_per_hour: int = 30            # URL submissions, including cached repos
@@ -64,6 +83,16 @@ class Settings:
     def demos_path(self):
         return self.demos_dir or os.path.join(self.data_dir, "demos")
 
+    def llm_chain(self):
+        """[(provider, model)] of the server's LLMs, in the order they are tried."""
+        if self.server_llm_chain:
+            entries = self.server_llm_chain
+        elif (self.server_llm_provider, self.server_llm_models) != (Settings.server_llm_provider, Settings.server_llm_models):
+            return [(self.server_llm_provider, model) for model in self.server_llm_models]
+        else:
+            entries = DEFAULT_LLM_CHAIN
+        return [tuple(entry.split(":", 1)) for entry in entries if ":" in entry]
+
     def validate(self):
         """
         Refuse unsafe or half-done settings (ConfigError, one line per problem).
@@ -77,6 +106,15 @@ class Settings:
     def problems(self):
         """(errors, warnings) of the start-up rules (validate; scripts/predeploy_check.py)."""
         errors, warnings = [], []
+        for entry in self.server_llm_chain:
+            provider, _, model = entry.partition(":")
+            if provider not in PROVIDERS or not model:
+                errors.append(f"CODERAG_SERVER_LLM_CHAIN: {entry!r} is not provider:model "
+                              f"(providers: {', '.join(PROVIDERS)})")
+        for provider in self.private_llm_providers:
+            if provider not in PROVIDERS:
+                errors.append(f"CODERAG_PRIVATE_LLM_PROVIDERS: unknown provider {provider!r} "
+                              f"(choose from {', '.join(PROVIDERS)})")
         github = {"CODERAG_GITHUB_CLIENT_ID": self.github_client_id,
                   "CODERAG_GITHUB_CLIENT_SECRET": self.github_client_secret}
         if any(github.values()):

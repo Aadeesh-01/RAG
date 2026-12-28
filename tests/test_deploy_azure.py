@@ -24,7 +24,7 @@ import scan_image  # noqa: E402
 
 AZURE = os.path.join(ROOT, "deploy", "azure")
 SECRETS = ["CODERAG_SESSION_SECRET", "CODERAG_TOKEN_KEY", "CODERAG_GITHUB_CLIENT_SECRET", "CODERAG_DATABASE_URL",
-           "GROQ_API_KEY"]
+           "GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY"]
 
 
 def read(*parts):
@@ -74,7 +74,8 @@ def test_both_deploy_scripts_set_up_the_same_app(deploy):
                    "secretRef", "secretref:", "CODERAG_TRUSTED_PROXY_HOPS", "HF_HUB_OFFLINE", "CODERAG_LIVE_CHECK",
                    "CODERAG_MAX_LOADED_REPOS", "/opt/demos", "/app", "proxy hops"):
         assert needle in s, needle
-    for name in ("session-secret", "token-key", "github-client-secret", "database-url", "groq-api-key", *SECRETS):
+    for name in ("session-secret", "token-key", "github-client-secret", "database-url", "gemini-api-key", "groq-api-key", "openrouter-api-key",
+                 *SECRETS):
         assert name in s, name
     lib = read("deploy", "azure", "lib." + deploy.rsplit(".", 1)[1])
     for needle in ("RequestDisallowedBy(Policy|Azure)", "listOfAllowedLocations", "southeastasia", "eastasia", "westeurope", "eastus"):
@@ -105,7 +106,8 @@ def test_prod_env_is_gitignored_and_the_template_is_not():
 
 def test_the_template_has_every_key_and_no_values():
     values = predeploy_check.read_env_file(os.path.join(AZURE, "prod.env.example"))
-    assert set(values) == set(SECRETS) | {"CODERAG_GITHUB_CLIENT_ID", "CODERAG_GOOGLE_SITE_VERIFICATION"}
+    assert set(values) == set(SECRETS) | {"CODERAG_GITHUB_CLIENT_ID", "CODERAG_GOOGLE_SITE_VERIFICATION",
+                                          "CODERAG_SERVER_LLM_CHAIN"}
     assert all(v == "" for v in values.values())
 
 

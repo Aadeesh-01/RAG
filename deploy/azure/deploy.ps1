@@ -47,7 +47,11 @@ $SecretEnv = [ordered]@{                    # Container Apps secret name -> env 
     'token-key'            = 'CODERAG_TOKEN_KEY'
     'github-client-secret' = 'CODERAG_GITHUB_CLIENT_SECRET'
     'database-url'         = 'CODERAG_DATABASE_URL'
+}
+$LlmEnv = [ordered]@{                       # the free answers' providers: at least one key, the others may stay empty
+    'gemini-api-key'       = 'GEMINI_API_KEY'
     'groq-api-key'         = 'GROQ_API_KEY'
+    'openrouter-api-key'   = 'OPENROUTER_API_KEY'
 }
 $PlainEnv = [ordered]@{
     'CODERAG_GITHUB_CLIENT_ID'   = ''       # from prod.env
@@ -74,10 +78,17 @@ $values = Read-EnvFile $EnvFile
 $needed = @($SecretEnv.Values) + @('CODERAG_GITHUB_CLIENT_ID')
 $missing = @($needed | Where-Object { -not $values[$_] })
 if ($missing.Count) { Stop-Deploy "empty in $(Split-Path -Leaf $EnvFile): $($missing -join ', ')" }
+foreach ($s in $LlmEnv.Keys) { if ($values[$LlmEnv[$s]]) { $SecretEnv[$s] = $LlmEnv[$s] } }
+if (-not @($LlmEnv.Values | Where-Object { $values[$_] }).Count) {
+    Stop-Deploy "no LLM key in $(Split-Path -Leaf $EnvFile): set at least one of $($LlmEnv.Values -join ', ')"
+}
 foreach ($name in $SecretEnv.Values) { Add-Secret $values[$name] }
 $PlainEnv['CODERAG_GITHUB_CLIENT_ID'] = $values['CODERAG_GITHUB_CLIENT_ID']
 # optional, not secret: Google Search Console's verification token (a meta tag on / only)
 if ($values['CODERAG_GOOGLE_SITE_VERIFICATION']) { $PlainEnv['CODERAG_GOOGLE_SITE_VERIFICATION'] = $values['CODERAG_GOOGLE_SITE_VERIFICATION'] }
+# optional, not secret: another order of models, "provider:model,provider:model"
+if ($values['CODERAG_SERVER_LLM_CHAIN']) { $PlainEnv['CODERAG_SERVER_LLM_CHAIN'] = $values['CODERAG_SERVER_LLM_CHAIN'] }
+Write-Note "LLM keys: $(@($LlmEnv.Values | Where-Object { $values[$_] }) -join ', ')"
 Write-Note ("prod.env: all $($needed.Count) values set" + $(if ($values['CODERAG_GOOGLE_SITE_VERIFICATION']) { ' (and the Google site verification)' } else { '' }))
 
 # the same image update.ps1 picks: the newest main commit whose CI passed (or -Tag / -Image)

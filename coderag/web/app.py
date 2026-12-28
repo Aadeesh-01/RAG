@@ -16,8 +16,8 @@ FastAPI server for the pre-indexed demo repositories.
     DELETE /api/me                          delete the account: tokens, history, shares
 
 State lives in the database (coderag/db; CODERAG_DATABASE_URL, default SQLite in
-data_dir), migrated on start. Index files stay on disk; answer cache and rate
-limits stay in memory, behind interfaces (limits.py).
+data_dir), migrated on start. Index files stay on disk; rate limits and the answer
+cache stay in memory (limits.py), with answers about public repos also saved (answers.py).
     GET  /api/repos/mine                    repos the signed-in user added (their repo tabs)
     GET  /api/home                          the signed-in user's Home page in one call (home.py)
     GET  /api/repos/{repo_id}/freshness     new commits on its branch; POST .../update, .../rebuild (freshness.py)
@@ -67,10 +67,11 @@ from starlette.middleware.gzip import GZipMiddleware
 from ..config import get_config
 from ..gitfetch import FetchError
 from ..index import ModelUnavailable, SharedEncoder
-from ..llm import DEFAULT_REMOTE_MODELS, FallbackChain, LLMUnavailable, RemoteLLM
+from ..llm import DEFAULT_REMOTE_MODELS, FallbackChain, LLMUnavailable, RemoteLLM, remote_limits
 from ..visualize import graph_data
 from ..db import Database, default_url, safe_url
 from . import freshness, history, home, seo
+from .answers import SavedAnswers
 from .auth import SESSION_COOKIE, Auth, GitHubError, GitHubReauth
 from .jobs import Indexer, NeedsToken, NotAllowed, QueueFull
 from .limits import LRU, AnswerCache, DailyUsage, Gate, RateLimiter, client_ip
@@ -127,8 +128,7 @@ class AskRequest(RetrieveRequest):
 def remote_config(provider, model):
     model = model or DEFAULT_REMOTE_MODELS[provider]
     return get_config(llm_backend="remote", llm_provider=provider, llm_model=model,
-                      max_new_tokens=1024,
-                      reasoning_effort="low" if "gpt-oss" in model else None)
+                      **remote_limits(provider, model))
 
 
 class LLMFactory:
@@ -136,27 +136,34 @@ class LLMFactory:
     Picks the backend for one request:
       visitor's key  -> that provider only (their quota, no fallback to ours)
       no key         -> the server models in order, falling back when one is busy
+    for_private() is the same for a private repository: only the providers in
+    settings.private_llm_providers may see its code.
     """
 
     def __init__(self, settings):
         self.server = []
-        for model in settings.server_llm_models:
+        self.private_providers = settings.private_llm_providers
+        for provider, model in settings.llm_chain():
             try:
-                self.server.append(RemoteLLM(remote_config(settings.server_llm_provider, model)))
+                self.server.append(RemoteLLM(remote_config(provider, model), timeout=30))
             except LLMUnavailable:
-                pass        # no server key configured: visitors need their own or get sources only
+                pass        # no key for this provider
 
     @property
     def server_available(self):
         return bool(self.server)
 
-    def __call__(self, choice):
+    def for_private(self, choice):
+        return self(choice, [b for b in self.server if b.config.llm_provider in self.private_providers])
+
+    def __call__(self, choice, server=None):
+        server = self.server if server is None else server
         if choice.provider == "none":
             return None
         if choice.api_key and choice.provider in DEFAULT_REMOTE_MODELS:
             return RemoteLLM(remote_config(choice.provider, choice.model),
                              api_key=choice.api_key.get_secret_value())
-        return FallbackChain(self.server) if self.server else None
+        return FallbackChain(server) if server else None
 
 
 # =============================================================================
@@ -255,6 +262,7 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
     auth = Auth(settings, github, db=db)
     live = live or LiveChecker()
     cache = AnswerCache(settings.answer_cache_size)
+    saved = SavedAnswers(db, settings.saved_answers, settings.saved_answer_days)
     graphs = LRU(settings.max_loaded_repos + len(demos))      # graph JSON per (repo, version, index)
     usage = DailyUsage(db)                                    # the server key's answers today
     asking = Gate(settings.max_concurrent_asks)
@@ -265,6 +273,7 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
                   docs_url="/docs" if docs else None, redoc_url="/redoc" if docs else None,
                   openapi_url="/openapi.json" if docs else None)
     app.state.repos, app.state.indexer, app.state.auth, app.state.db = repos, indexer, auth, db
+    app.state.saved = saved
     app.state.cache, app.state.usage, app.state.graphs, app.state.asking = cache, usage, graphs, asking
     assets = seo.Assets(FRONTEND_DIR)
     app.add_middleware(ProxyHopsLog, trusted_proxy_hops=settings.trusted_proxy_hops)    # innermost; logs once
@@ -362,10 +371,12 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
     @app.get("/api/health")
     async def health():
         defaults = get_config()
+        chain = [(b.config.llm_provider, b.config.llm_model) for b in getattr(llm_factory, "server", [])] or settings.llm_chain()
         return {"ok": True, "demos": sorted(demos), "model": model_status(),
                 "llm": {"server": getattr(llm_factory, "server_available", True),
-                        "provider": settings.server_llm_provider,
-                        "models": list(settings.server_llm_models)},
+                        "provider": chain[0][0] if chain else "",
+                        "models": [model for _, model in chain],
+                        "private_providers": list(settings.private_llm_providers)},
                 "defaults": {"version": defaults.name, "top_k": defaults.top_k,
                              "max_hops": defaults.max_hops},
                 "indexing": {"max_py_files": settings.max_py_files,
@@ -508,6 +519,7 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
                 repos.remove(repo_id)
         gone = set(had)
         cache.drop(lambda key: key[0] in gone)        # cached answers about their repos
+        saved.drop_repos(gone)
         auth.forget(user.id)
         for job in list(indexer.jobs.values()):       # in-memory copies of their jobs
             if job.owner_id == user.id and job.status in ("ready", "failed"):
@@ -625,6 +637,7 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
 
         overrides = {**body.overrides(), "prompt_style": body.prompt_style}
         user = auth.current_user(request)                 # signed in: the question is kept (history)
+        private = demo.private or repos.private(repo_id)
         release = asking.try_enter()
         if release is None:
             raise HTTPException(503, "Many answers are being written right now; try again in a few seconds.",
@@ -654,6 +667,13 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
                      tuple(sorted(overrides.items())), body.llm.provider,
                      body.llm.model or "", body.debug)          # never the key itself
         cached = cache.get(cache_key) if body.llm.provider != "none" else None
+        # public repos and the server's models only; debug and context aren't in the stored events
+        save_key = (saved.key(cache_key, agent) if body.llm.provider == "server" and not private
+                    and not body.debug and not body.include_context else None)
+        if cached is None and save_key:
+            cached = saved.get(save_key)
+            if cached is not None:
+                cache.put(cache_key, cached)
 
         def replay():
             answer = "".join(e["text"] for e in cached if e["type"] == "token")
@@ -668,7 +688,8 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
                                      headers={"Cache-Control": "no-cache"}, background=BackgroundTask(release))
 
         try:
-            llm = llm_factory(body.llm)
+            pick = getattr(llm_factory, "for_private", llm_factory) if private else llm_factory
+            llm = pick(body.llm)
             quota_hit = False
             if llm is not None and not own_key:
                 quota_hit = not usage.allowed(settings.server_daily_cap)
@@ -702,6 +723,10 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
                     event = {"type": "error", "code": "server_quota",
                              "message": "Today's free answers are used up. Add your own API "
                                         "key, or read the retrieved sources."}
+                elif event["type"] == "error" and event["code"] == "no_llm" and private and body.llm.provider != "none":
+                    event = {"type": "error", "code": "private_no_llm",
+                             "message": "The free models aren't used for private repositories, because their "
+                                        "providers may keep the code. Add your own API key, or read the sources."}
                 elif event["type"] == "error" and event["code"] == "no_llm":
                     event = {**event, "message": "No LLM available. Add your own API key, "
                                                  "or read the retrieved sources."}
@@ -714,8 +739,11 @@ def create_app(settings=None, demos=None, llm_factory=None, limiter=None, embedd
                 yield _sse(with_links(demo, agent, event, body))
             if collected and collected[-1]["type"] == "done":
                 # store one token event with the whole answer; replays are instant
-                cache.put(cache_key, [collected[0], {"type": "token", "text": "".join(text)},
-                                      {**collected[-1], "cached": True}])
+                finished = [collected[0], {"type": "token", "text": "".join(text)},
+                            {**collected[-1], "cached": True}]
+                cache.put(cache_key, finished)
+                if save_key:
+                    saved.put(save_key, repo_id, finished)
 
         return StreamingResponse(guarded(events()), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

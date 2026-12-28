@@ -6,7 +6,7 @@ Check a deployment's settings before (or right after) going live; prints a pass/
     python scripts/predeploy_check.py --database-url "$NEON_DIRECT_URL"   # check this database URL instead
 
 Checks: the start-up rules (the same as the server's, Settings.validate), the server's
-LLM key, connecting to the database, its migration revision next to this checkout's
+LLM keys (each provider is asked whether it accepts its key; --offline skips that), connecting to the database, its migration revision next to this checkout's
 head (read only: it never migrates; the deployed server does when it starts, so a
 checkout ahead of the live image can't move the database past what the image knows),
 the demos, and that the data directory is writable. Secrets are never printed.
@@ -17,11 +17,14 @@ import argparse
 import os
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from coderag.db import Database, default_url, safe_url  # noqa: E402
+from coderag.llm import PROVIDERS  # noqa: E402
 from coderag.web.settings import Settings  # noqa: E402
 
 PASS, WARN, FAIL = "PASS", "WARN", "FAIL"
@@ -66,7 +69,45 @@ def migration_row(db):
                                 "is newer than this code; deploy an image at least that new")
 
 
-def check(environ, database_url=None):
+def probe_key(provider, key, timeout=10):
+    """True if `provider` accepts `key`, False if it refuses it, None if that couldn't be found out. Uses no quota."""
+    url = PROVIDERS[provider][0] + ("/key" if provider == "openrouter" else "/models")   # OpenRouter's /models is public
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}", "User-Agent": "coderag/0.1"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout):
+            return True
+    except urllib.error.HTTPError as e:
+        return False if e.code in (400, 401, 403) else None
+    except (OSError, ValueError):                     # ValueError: a key with characters a header can't hold
+        return None
+
+
+def llm_rows(settings, environ, probe=None):
+    """One row per provider in the server's chain that has a key, and what is missing."""
+    providers = [p for p in dict.fromkeys(p for p, _ in settings.llm_chain()) if p in PROVIDERS]
+    keys = {p: environ.get(PROVIDERS[p][1]) for p in providers}
+    names = ", ".join(PROVIDERS[p][1] for p in providers)
+    if not any(keys.values()):
+        return [(WARN, "LLM keys", f"none of {names} is set: answers need the visitor's own key")]
+    accepted = {p: probe(p, key) if probe else None for p, key in keys.items() if key}
+    all_refused = all(ok is False for ok in accepted.values())
+    rows = []
+    for provider, ok in accepted.items():
+        name = PROVIDERS[provider][1]
+        if ok is False:
+            rows.append((FAIL if all_refused else WARN, name, f"{provider} refuses this key: create a new one"))
+        elif ok is None and probe:
+            rows.append((WARN, name, f"set, but {provider} couldn't be asked about it"))
+        else:
+            rows.append((PASS, name, f"accepted by {provider}" if ok else "set"))
+    if not any(ok is not False for p, ok in accepted.items() if p in settings.private_llm_providers):
+        rows.append((WARN, "private repos", "no usable key for a provider that may see private code "
+                                            f"({', '.join(settings.private_llm_providers) or 'none allowed'}): "
+                                            "questions about them need the visitor's own key"))
+    return rows
+
+
+def check(environ, database_url=None, probe=None):
     """[(status, check, detail)] for `environ` (a dict of environment variables)."""
     rows = []
     settings = Settings.from_env(environ)
@@ -83,10 +124,7 @@ def check(environ, database_url=None):
                  (f"{settings.public_url} (OAuth callback: {settings.public_url.rstrip('/')}/api/auth/github/callback)"
                   if settings.public_url else "not set: the OAuth callback would be built from the proxied request")))
 
-    key_var = {"groq": "GROQ_API_KEY", "openrouter": "OPENROUTER_API_KEY",
-               "gemini": "GEMINI_API_KEY"}.get(settings.server_llm_provider, "")
-    rows.append((PASS if environ.get(key_var) else WARN, key_var or "server LLM",
-                 "set" if environ.get(key_var) else "not set: answers need the visitor's own key"))
+    rows += llm_rows(settings, environ, probe)
 
     url = database_url or settings.database_url or default_url(settings.data_dir)
     if not (database_url or settings.database_url):
@@ -131,9 +169,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--env-file", help="read the settings from this file instead of the environment")
     parser.add_argument("--database-url", help="connect to this URL instead (e.g. Neon's direct URL); nothing is migrated")
+    parser.add_argument("--offline", action="store_true", help="don't ask the LLM providers about their keys")
     args = parser.parse_args(argv)
     environ = read_env_file(args.env_file) if args.env_file else dict(os.environ)
-    rows = check(environ, args.database_url)
+    rows = check(environ, args.database_url, probe=None if args.offline else probe_key)
     print(table(rows))
     return 1 if any(s == FAIL for s, _, _ in rows) else 0
 

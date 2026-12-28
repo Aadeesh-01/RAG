@@ -18,8 +18,11 @@ Remote API keys come from environment variables (GROQ_API_KEY, ...) and are
 never logged.
 """
 
+import http.client
 import json
+import logging
 import os
+import time
 import urllib.error
 import urllib.request
 
@@ -27,6 +30,8 @@ from .config import FLAN_PROMPT, SYSTEM_PROMPT_CITED
 from .facts import DEPLOYMENT_RULE
 
 TRUNCATION_MARK = "\n[... context truncated]"
+
+log = logging.getLogger("coderag.llm")
 
 PROVIDERS = {
     #  name         base URL                                                    key env var
@@ -38,12 +43,33 @@ PROVIDERS = {
 DEFAULT_REMOTE_MODELS = {
     "groq":       "openai/gpt-oss-120b",
     "openrouter": "openai/gpt-oss-120b",
-    "gemini":     "gemini-2.5-flash",
+    "gemini":     "gemini-3.5-flash-lite",
 }
+
+
+def remote_limits(provider, model):
+    """
+    The config overrides a remote model answers well with. Reasoning counts towards the
+    answer's tokens, so it is kept to the least the model accepts (None: not sent). Groq's free
+    tier counts the limit itself against its tokens a minute, so there it stays small.
+    """
+    effort = None
+    if "gpt-oss" in model:
+        effort = "low"
+    elif provider == "gemini":
+        if model.startswith(("gemma-4", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")):
+            effort = "minimal"
+        elif model.startswith(("gemini-3", "gemini-4")):
+            effort = "low"                  # these refuse "minimal"
+    return {"max_new_tokens": 1024 if provider == "groq" else 4096, "reasoning_effort": effort}
 
 
 class LLMError(RuntimeError):
     """Request failed in a way retrying elsewhere won't fix (bad key, bad request)."""
+
+
+class LLMKeyRejected(LLMError):
+    """The provider refused the API key (wrong, revoked or not allowed)."""
 
 
 class LLMRateLimited(LLMError):
@@ -204,8 +230,11 @@ def _http_transport(url, headers, payload, timeout):
     except (urllib.error.URLError, TimeoutError) as e:
         raise LLMUnavailable(f"cannot reach provider: {getattr(e, 'reason', e)}")
     with response:
-        for raw in response:
-            yield raw.decode("utf-8", errors="replace").rstrip("\r\n")
+        try:
+            for raw in response:
+                yield raw.decode("utf-8", errors="replace").rstrip("\r\n")
+        except (OSError, http.client.HTTPException) as e:        # a timeout or a dropped connection mid-answer
+            raise LLMUnavailable(f"provider stopped responding: {type(e).__name__}")
 
 
 def _error_for(status, headers, body):
@@ -216,8 +245,9 @@ def _error_for(status, headers, body):
         except ValueError:
             retry = None
         return LLMRateLimited("provider rate limit reached", retry)
-    if status in (401, 403):
-        return LLMError("API key rejected by provider")
+    # Gemini answers 400, not 401, for a bad key
+    if status in (401, 403) or (status == 400 and "api key" in body.lower()):
+        return LLMKeyRejected("API key rejected by provider")
     if status >= 500:
         return LLMUnavailable(f"provider error {status}")
     return LLMError(f"provider returned {status}: {body}")
@@ -280,18 +310,46 @@ class RemoteLLM(_Backend):
 # =============================================================================
 class FallbackChain(_Backend):
     """
-    Try backends in order when one is rate-limited or unavailable. Once a
-    backend has produced text, its errors propagate: switching mid-answer
+    Try backends in order until one answers: a provider that is rate-limited, down,
+    refuses the key, no longer has the model or returns an empty answer is passed over.
+    Once a backend has produced text, its errors propagate: switching mid-answer
     would duplicate or garble the output.
+
+    A backend that failed rests for a while (blocked_until, kept on the backend, so
+    chains built from the same ones share it) and is skipped unless all are resting.
     """
 
-    def __init__(self, backends):
+    KEY_REJECTED_REST = 600                 # seconds
+    DEFAULT_REST = 60                       # rate-limited without saying for how long
+    MAX_REST = 900
+    ERROR_REST = 30
+
+    def __init__(self, backends, budget=60, clock=time.monotonic):
+        """budget: seconds after which no further backend is tried."""
         self.backends = list(backends)
+        self.budget = budget
+        self.clock = clock
         self.name = self.backends[0].name if self.backends else "none"
 
+    def _rest(self, backend, error):
+        if isinstance(error, LLMKeyRejected):
+            seconds = self.KEY_REJECTED_REST
+        elif isinstance(error, LLMRateLimited):
+            seconds = min(error.retry_after or self.DEFAULT_REST, self.MAX_REST)
+        else:
+            seconds = self.ERROR_REST
+        backend.blocked_until = self.clock() + seconds
+        log.warning("%s failed (%s: %s); not used for %.0f s", backend.name, type(error).__name__,
+                    error if isinstance(error, (LLMKeyRejected, LLMRateLimited, LLMUnavailable)) else "request refused",
+                    seconds)
+
     def stream(self, context, question, config=None):
-        last_error = LLMUnavailable("no LLM backend configured")
-        for backend in self.backends:
+        start = self.clock()
+        ready = [b for b in self.backends if getattr(b, "blocked_until", 0) <= start]
+        busy = error = None
+        for backend in ready or self.backends:
+            if error is not None and self.clock() - start > self.budget:
+                break
             started = False
             try:
                 for piece in backend.stream(context, question, config):
@@ -299,12 +357,17 @@ class FallbackChain(_Backend):
                         started = True
                         self.name = backend.name
                     yield piece
-                return
-            except (LLMRateLimited, LLMUnavailable) as e:
+                if started:
+                    return
+                raise LLMUnavailable("the model returned an empty answer")
+            except LLMError as e:
                 if started:
                     raise
-                last_error = e
-        raise last_error
+                self._rest(backend, e)
+                error = e
+                if isinstance(e, LLMRateLimited):
+                    busy = busy or e
+        raise busy or error or LLMUnavailable("no LLM backend configured")     # "busy" says to try again later
 
 
 def load_llm(config):

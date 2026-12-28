@@ -6,8 +6,8 @@ import pytest
 
 from coderag import RAGCodebaseAgent, get_config
 from coderag.context import parse_citations
-from coderag.llm import (FallbackChain, LLMError, LLMRateLimited, LLMUnavailable, RemoteLLM,
-                         build_messages)
+from coderag.llm import (FallbackChain, LLMError, LLMKeyRejected, LLMRateLimited, LLMUnavailable, RemoteLLM,
+                         _error_for, build_messages)
 from conftest import FakeIndex, FakeLLM
 
 REMOTE = get_config("v7", llm_backend="remote", llm_provider="groq", llm_model="m",
@@ -86,11 +86,49 @@ def test_fallback_never_switches_mid_answer():
         list(chain.stream("c", "q"))
 
 
-def test_fallback_does_not_hide_bad_key():
-    first = RemoteLLM(REMOTE, api_key="k", transport=failing(LLMError("API key rejected")))
-    chain = FallbackChain([first, RemoteLLM(REMOTE, api_key="k", transport=sse("x"))])
-    with pytest.raises(LLMError, match="rejected"):
-        list(chain.stream("c", "q"))
+def test_a_refused_key_moves_on_and_is_logged(caplog):
+    first = RemoteLLM(REMOTE, api_key="secret-key", transport=failing(LLMKeyRejected("API key rejected by provider")))
+    second = RemoteLLM(REMOTE.with_overrides(llm_model="backup"), api_key="k", transport=sse("x"))
+    assert FallbackChain([first, second]).generate("c", "q") == "x"
+    assert "API key rejected" in caplog.text and "secret-key" not in caplog.text
+    with pytest.raises(LLMKeyRejected):                      # nothing else to try: the reason is shown
+        FallbackChain([first]).generate("c", "q")
+
+
+def test_an_empty_answer_moves_on():
+    second = RemoteLLM(REMOTE, api_key="k", transport=sse("real"))
+    assert FallbackChain([RemoteLLM(REMOTE, api_key="k", transport=sse()), second]).generate("c", "q") == "real"
+
+
+def test_a_failed_backend_rests_and_is_tried_again_later():
+    now = [100.0]
+    calls = []
+
+    def busy(url, headers, payload, timeout):
+        calls.append(1)
+        raise LLMRateLimited("slow down", 20)
+        yield
+
+    first = RemoteLLM(REMOTE, api_key="k", transport=busy)
+    second = RemoteLLM(REMOTE, api_key="k", transport=sse("ok"))
+
+    def ask(*backends):
+        return FallbackChain(backends, clock=lambda: now[0]).generate("c", "q")
+
+    ask(first, second)
+    ask(first, second)                                       # a new chain, the same backends: still resting
+    assert len(calls) == 1
+    now[0] += 21
+    ask(first, second)
+    assert len(calls) == 2
+    with pytest.raises(LLMRateLimited):                      # all resting: tried anyway
+        ask(first)
+    assert len(calls) == 3
+
+
+def test_gemini_reports_a_bad_key_as_400():
+    assert isinstance(_error_for(400, {}, "API key not valid. Please pass a valid API key."), LLMKeyRejected)
+    assert not isinstance(_error_for(400, {}, "max_tokens is too large"), LLMKeyRejected)
 
 
 def test_parse_citations():

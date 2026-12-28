@@ -34,7 +34,7 @@ from run_eval import (ROOT, covers, load_question_set, parse_version,  # noqa: E
 
 from coderag import RAGCodebaseAgent  # noqa: E402
 from coderag.context import display_name, parse_citations  # noqa: E402
-from coderag.llm import DEFAULT_REMOTE_MODELS, load_llm  # noqa: E402
+from coderag.llm import DEFAULT_REMOTE_MODELS, load_llm, remote_limits  # noqa: E402
 
 METRICS = ["G-Rec", "Prec", "Extra", "Ground", "Cited", "CiteGold", "Abstain", "s"]
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
@@ -156,8 +156,7 @@ def run_config(base, run, model):
     if llm in DEFAULT_REMOTE_MODELS:
         model = model or DEFAULT_REMOTE_MODELS[llm]
         overrides.update(llm_backend="remote", llm_provider=llm, llm_model=model,
-                         max_new_tokens=1024,
-                         reasoning_effort="low" if "gpt-oss" in model else None)
+                         **remote_limits(llm, model))
     elif llm != "local":
         raise ValueError(f"unknown llm in run {run!r}")
     return base.with_overrides(**overrides)

@@ -46,7 +46,7 @@ def test_a_complete_production_environment_passes_without_migrating(tmp_path):
     rows = predeploy_check.check(values)
     assert all(s == "PASS" for s, _, _ in rows), rows
     detail = dict((n, d) for _, n, d in rows)
-    assert detail["migrations"] == "at 0004 (head 0004; not migrated by this check)"
+    assert detail["migrations"] == "at 0005 (head 0005; not migrated by this check)"
     assert "https://coderag.example.com/api/auth/github/callback" in detail["CODERAG_PUBLIC_URL"]
     text = predeploy_check.table(rows)
     assert text.splitlines()[-1].startswith("OK: 0 failed")
@@ -69,7 +69,7 @@ def test_the_check_never_migrates(tmp_path):
 
     Database(url).upgrade("0002")                                   # behind this checkout: reported, not upgraded
     status, detail = migrations()
-    assert status == "WARN" and detail.startswith("at 0002, behind this checkout's head 0004")
+    assert status == "WARN" and detail.startswith("at 0002, behind this checkout's head 0005")
     assert Database(url).current() == "0002"
 
     db = Database(url)                                              # ahead of this checkout (a newer image migrated it)
@@ -98,7 +98,7 @@ def test_an_unreachable_database_fails(tmp_path):
 def test_missing_pieces_are_warnings(tmp_path):
     values = {"CODERAG_DATA_DIR": str(tmp_path / "data"), "CODERAG_DEMOS_DIR": str(tmp_path / "none")}
     s = statuses(predeploy_check.check(values))
-    assert s["GitHub sign-in"] == s["GROQ_API_KEY"] == s["demos"] == s["database"] == s["migrations"] == "WARN"
+    assert s["GitHub sign-in"] == s["LLM keys"] == s["demos"] == s["database"] == s["migrations"] == "WARN"
     assert s["settings"] == s["data dir"] == "PASS"
 
 
@@ -177,3 +177,17 @@ def test_ci_tests_then_builds_without_pushing():
     assert "needs: test" in ci and "push: false" in ci and "pytest -q" in ci
     assert "requirements.lock" in ci
     assert "actions/workflows/ci.yml/badge.svg" in read("README.md")
+
+
+def test_a_refused_llm_key_fails_the_check_unless_another_works(tmp_path):
+    """A dead key once left the live site without answers: the deploy check asks the providers."""
+    def rows(answers, **keys):
+        found = predeploy_check.check(env(tmp_path, **keys), probe=lambda provider, key: answers[provider])
+        return {n: s for s, n, _ in found}
+
+    assert rows({"groq": False})["GROQ_API_KEY"] == "FAIL"
+    assert rows({"groq": None})["GROQ_API_KEY"] == "WARN"                      # offline: not a reason to stop
+    both = rows({"groq": False, "gemini": True}, GEMINI_API_KEY="k")
+    assert both["GEMINI_API_KEY"] == "PASS" and both["GROQ_API_KEY"] == "WARN"
+    assert both["private repos"] == "WARN"                                     # Gemini never sees private code
+    assert "private repos" not in rows({"groq": True, "gemini": True}, GEMINI_API_KEY="k")

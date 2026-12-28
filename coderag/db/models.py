@@ -10,6 +10,7 @@ Tables (SQLAlchemy 2.0, typed). Timestamps are naive UTC.
                subgraph node ids, to redraw a thumbnail), model, latency, cache hit
   shares       public, revocable links to one answer (/a/<slug>)
   feedback     thumbs up/down on an answer, one per user and question
+  answers      finished answers about public repos, reused for the same question (web/answers.py)
 """
 
 from datetime import datetime, timezone
@@ -145,3 +146,13 @@ class Feedback(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     __table_args__ = (UniqueConstraint("question_id", "user_id", name="uq_feedback_question_user"),)
+
+
+class Answer(Base):
+    __tablename__ = "answers"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)     # sha256: index, question, options
+    repo_id: Mapped[str] = mapped_column(String(200), index=True)      # no FK, like user_repos
+    events: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_used_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

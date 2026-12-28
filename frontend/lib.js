@@ -139,6 +139,7 @@ const ERRORS = {
   rate_limited: "The free model is busy right now. Try again in a minute, or add your own API key in settings.",
   server_quota: "Today's free answers are used up. Add your own API key in settings, or read the sources below.",
   no_llm: "No language model is available, so here are the retrieved sources.",
+  private_no_llm: "The free models aren't used for private repositories, because their providers may keep the code. Add your own API key in settings, or read the sources below.",
   unavailable: "The language model could not be reached. The retrieved sources are below.",
   llm_error: "The language model returned an error.",
 };
